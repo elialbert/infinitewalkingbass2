@@ -125,6 +125,23 @@ try {
     check(level > 20, `the ${voice} voice sounds`, `${level.toFixed(0)}%`)
   }
 
+  // the Lines panel: a style sets the line dials, a moved dial is counted,
+  // the score is rewritten, and it still plays
+  await click('Lines')
+  await until(`document.querySelector('section.lines')`, 5000, 'the lines panel')
+  const LINE = `(name) => [...document.querySelectorAll('section.lines label.dial')].find(l => l.textContent.includes(name)).querySelector('input')`
+  await js(`const s = document.querySelector('section.lines select'); s.value = 'cooking'; s.dispatchEvent(new Event('change', { bubbles: true })); return true`)
+  await sleep(200)
+  check(await js(`return (${LINE})('Fills').value`) === '1.5', 'a style sets the line dials')
+  const before = await js(`return document.querySelector('.score').textContent`)
+  await js(`const r = (${LINE})('Fills'); r.value = 4; r.dispatchEvent(new Event('input', { bubbles: true })); return true`)
+  await sleep(2500)
+  check((await js(`return document.querySelector('section.lines').textContent`)).includes('1 dial moved'), 'a moved line dial is counted')
+  check(await js(`return document.querySelector('.score').textContent`) !== before, 'a line dial rewrites the score')
+  await js(`return ${METER}`); await sleep(1200)
+  check(await js(`return ${METER}`) > 20, 'still sounding after the line is rewritten')
+  await js(`const s = document.querySelector('section.lines select'); s.value = 'hardbop'; s.dispatchEvent(new Event('change', { bubbles: true })); return true`)
+
   await click('Pause')
   await sleep(2500); await js(`return ${METER}`); await sleep(1000)
   const paused = await js(`return ${METER}`)

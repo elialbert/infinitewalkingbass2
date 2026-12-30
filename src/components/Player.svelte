@@ -2,11 +2,12 @@
   import * as Tone from 'tone'
   import SongWriter from './../lib/SongWriter.js'
   import { articulate } from './../lib/Articulation.js'
-  import { setKnobs, personaSummary, DEFAULT_STYLE } from './../lib/Knobs.js'
+  import { setKnobs, personaSummary, applyStyle, styleValues, DEFAULT_STYLE, KNOB_KEYS, STYLES } from './../lib/Knobs.js'
   import { BassRig, DEFAULT_SETTINGS as SOUND_DEFAULTS } from './../audio/BassRig.js'
   import { PRESETS } from './../audio/settings.js'
   import Score from './Score.svelte'
   import Dials from './Dials.svelte'
+  import Lines from './Lines.svelte'
   window.Tone = Tone
 
   // Each Sequence slot is one walking beat, so Transport swing would push
@@ -23,8 +24,11 @@
   // or not it uses them, so a bar can be rewritten after it is scheduled
   const GRID = 3
 
-  // the sound and feel dials, plus the line's style
-  const DEFAULT_SETTINGS = { ...SOUND_DEFAULTS, style: DEFAULT_STYLE }
+  // the sound and feel dials, plus the line's style and its dials
+  const LINE_KEYS = ['style', ...KNOB_KEYS]
+  const DEFAULT_SETTINGS = { ...SOUND_DEFAULTS, style: DEFAULT_STYLE, ...styleValues(DEFAULT_STYLE) }
+  // the engine is sent the sound, not the line
+  const soundOnly = (s) => Object.fromEntries(Object.entries(s).filter(([k]) => !KNOB_KEYS.includes(k)))
   const transport = Tone.getTransport()
   const draw = Tone.getDraw()
 
@@ -41,6 +45,9 @@
     const loaded = { ...DEFAULT_SETTINGS, ...Object.fromEntries(known) }
     // a voice saved before the modelled bass replaced the synth
     if (!PRESETS[loaded.preset]) { loaded.preset = DEFAULT_SETTINGS.preset }
+    if (!STYLES[loaded.style]) { loaded.style = DEFAULT_STYLE }
+    // a style saved before the line dials came back: set them from it
+    if (!KNOB_KEYS.some(k => k in saved)) { return applyStyle(loaded, loaded.style) }
     return loaded
   }
   function saveSettings(s) {
@@ -50,12 +57,13 @@
 
   let settings = loadSettings()
   let dialsOpen = false
+  let linesOpen = false
   // before the first chorus is written, so it hears the saved dials
   setKnobs(settings)
 
   $: transport.bpm.value = settings.tempo / 2
   $: {
-    rig.apply(settings)
+    rig.apply(soundOnly(settings))
     saveSettings(settings)
   }
   // only the feel dials change note lengths; moving any other dial keeps
@@ -64,8 +72,9 @@
   $: feelKey = FEEL_KEYS.map(k => settings[k]).join()
   $: rearticulate(feelKey)
 
-  // a new style rewrites the line from the next bar on, after a moment
-  $: knobKey = settings.style
+  // a moved line dial (or a new style, which moves them all) rewrites the
+  // line from the next bar on, after a moment
+  $: knobKey = KNOB_KEYS.map(k => settings[k]).join()
   let knobTimer
   let lastKnobKey
   $: if (knobKey !== lastKnobKey) {
@@ -221,12 +230,19 @@
     aria-expanded={dialsOpen} on:click={() => dialsOpen = !dialsOpen}>
     Sound {dialsOpen ? '▴' : '▾'}
   </button>
+  <button type="button" class="play-btn"
+    aria-expanded={linesOpen} on:click={() => linesOpen = !linesOpen}>
+    Lines {linesOpen ? '▴' : '▾'}
+  </button>
 </div>
 {#if loadError}
   <p class="load-error" role="alert">The bass could not start: {loadError}</p>
 {/if}
 {#if dialsOpen}
-  <Dials bind:settings {rig} {drift} defaults={DEFAULT_SETTINGS}></Dials>
+  <Dials bind:settings {rig} defaults={DEFAULT_SETTINGS} lineKeys={LINE_KEYS}></Dials>
+{/if}
+{#if linesOpen}
+  <Lines bind:settings {drift}></Lines>
 {/if}
 {#if sw}
   <Score songWriter={sw} {currentBeatNumber}></Score>

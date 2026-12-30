@@ -1,13 +1,12 @@
 <script>
   import { onMount } from 'svelte'
-  import { STYLES } from './../lib/Knobs.js'
   import { PRESETS, VOICE_KEYS, applyPreset } from './../audio/settings.js'
 
   export let settings
   export let rig
   export let defaults
-  // the bassist the player is leaning toward as the tunes go by
-  export let drift = ''
+  // settings that belong to the Lines panel: Reset all leaves them be
+  export let lineKeys = []
 
   const pct = v => `${Math.round(v)}%`
   const share = v => pct(v * 100)
@@ -227,12 +226,6 @@
 
 <section class="dials" aria-label="Dials">
   <div class="top">
-    <label class="preset" title="how busy and how outside the line plays; rewrites it from the next bar">
-      <span>Style</span>
-      <select bind:value={settings.style}>
-        {#each Object.entries(STYLES) as [value, s]}<option {value}>{s.label}</option>{/each}
-      </select>
-    </label>
     <label class="preset" title={PRESETS[settings.preset]?.about || ''}>
       <span>Voice</span>
       <select value={settings.preset} on:change={e => choosePreset(e.currentTarget.value)}>
@@ -243,7 +236,7 @@
       <canvas class="scope" bind:this={canvas}></canvas>
       <div class="meter" title="output level"><div style="width: {levelPct}%"></div></div>
     </div>
-    <button type="button" class="btn" on:click={() => reset(Object.keys(defaults).filter(k => k !== 'tempo'))}>
+    <button type="button" class="btn" on:click={() => reset(Object.keys(defaults).filter(k => k !== 'tempo' && !lineKeys.includes(k)))}>
       Reset all
     </button>
   </div>
@@ -270,7 +263,6 @@
       </fieldset>
     {/each}
   </div>
-  {#if drift}<p class="note">the player is leaning toward: {drift}</p>{/if}
   <p class="tip">
     Double-click a slider to reset it. Settings are remembered in this browser.
     <button type="button" class="btn reset" on:click={copySettings}>copy settings</button>

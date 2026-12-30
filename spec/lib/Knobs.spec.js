@@ -1,5 +1,5 @@
 import utils from 'src/lib/utils.js'
-import { knobs, setKnobs, stepDrift, resetDrift, driftSummary, setPersona, stepPersona, newPersona, personaSummary, PERSONAS, PERSONA_NEUTRAL } from 'src/lib/Knobs.js'
+import { applyStyle, styleValues, STYLES, KNOB_KEYS, knobs, setKnobs, stepDrift, resetDrift, driftSummary, setPersona, stepPersona, newPersona, personaSummary, PERSONAS, PERSONA_NEUTRAL } from 'src/lib/Knobs.js'
 
 // 0.7 picks adventure, 0.99 chromatic (the last two knobs)
 const pick = (val) => utils.setRandom(() => val)
@@ -83,4 +83,17 @@ describe('persona', () => {
     expect(next.target).not.toEqual(state.target)
     expect(Object.keys(PERSONAS)).toContain(next.target)
   })
+})
+
+it('choosing a style sets every line dial, and keeps the other settings', () => {
+  const next = applyStyle({ tempo: 180, style: 'hardbop', fills: 3 }, 'cooking')
+  expect(next.tempo).toBe(180)
+  expect(next.style).toBe('cooking')
+  KNOB_KEYS.forEach(k => expect(next[k]).toBe(STYLES.cooking[k]))
+  expect(applyStyle({}, 'nonsense')).toEqual({ style: 'hardbop', ...styleValues('hardbop') })
+  // the dials are what the generator hears, moved on from the style or not
+  setKnobs({ ...next, pedals: 2 })
+  expect(knobs.fills).toBeCloseTo(1.5)
+  expect(knobs.pedals).toBeCloseTo(2)
+  setKnobs({})
 })

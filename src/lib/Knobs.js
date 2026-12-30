@@ -12,14 +12,30 @@ export const KNOB_DEFAULTS = {
   chromatic: 0   // WalkScorer bonus (or, below 0, penalty) per outside note
 }
 
-// Pre-tuned sets of knobs, so the dials panel offers a feel rather than
-// six sliders. Hard bop is the generator as tuned.
+export const KNOB_KEYS = Object.keys(KNOB_DEFAULTS)
+
+// Pre-tuned sets of knobs: choosing a style in the Lines panel sets every
+// line dial, and they can be moved on from there. Hard bop is the
+// generator as tuned.
 export const STYLES = {
-  relaxed: { label: 'Relaxed', fills: 0.55, pedals: 1.5, pickups: 0.6, adventure: 0.8, chromatic: -0.3 },
-  hardbop: { label: 'Hard bop', ...KNOB_DEFAULTS },
-  cooking: { label: 'Cooking', fills: 1.5, pedals: 0.7, pickups: 1.5, adventure: 1.2, chromatic: 0.2 }
+  relaxed: { label: 'Relaxed', about: 'fewer fills, more pedals, close to the changes',
+    fills: 0.55, pedals: 1.5, pickups: 0.6, adventure: 0.8, chromatic: -0.3 },
+  hardbop: { label: 'Hard bop', about: 'the line as tuned', ...KNOB_DEFAULTS },
+  cooking: { label: 'Cooking', about: 'busier, further out, more chromatic',
+    fills: 1.5, pedals: 0.7, pickups: 1.5, adventure: 1.2, chromatic: 0.2 }
 }
 export const DEFAULT_STYLE = 'hardbop'
+
+// a style's knobs alone
+export function styleValues(name) {
+  const style = STYLES[name] || STYLES[DEFAULT_STYLE]
+  return Object.fromEntries(KNOB_KEYS.map(k => [k, style[k]]))
+}
+
+// `settings` with a style chosen: its name, and every line dial set by it
+export function applyStyle(settings, name) {
+  return { ...settings, style: STYLES[name] ? name : DEFAULT_STYLE, ...styleValues(name) }
+}
 
 // Over a long listen the line wanders: each new chorus nudges one knob a
 // step past its dial, up to `max` (25%) and then back down to the dial, and
@@ -140,4 +156,4 @@ export function scaled(percent, knob) {
   return Math.max(0, Math.min(100, percent * knobs[knob]))
 }
 
-export default { knobs, setKnobs, stepDrift, resetDrift, driftSummary, scaled, newPersona, stepPersona, setPersona, personaSummary, KNOB_DEFAULTS, STYLES, DEFAULT_STYLE, PERSONAS }
+export default { knobs, setKnobs, applyStyle, styleValues, KNOB_KEYS, stepDrift, resetDrift, driftSummary, scaled, newPersona, stepPersona, setPersona, personaSummary, KNOB_DEFAULTS, STYLES, DEFAULT_STYLE, PERSONAS }
