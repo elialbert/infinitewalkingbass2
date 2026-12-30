@@ -28,27 +28,16 @@
   const transport = Tone.getTransport()
   const draw = Tone.getDraw()
 
-  // The dials panel is for tuning and shows only at ?dials=1. Without it
-  // the line plays the tuned defaults, apart from the speaker choice; dials
-  // saved while tuning are kept for the next ?dials=1 visit.
-  const showDials = new URLSearchParams(window.location.search).get('dials') === '1'
-  const PUBLIC_KEYS = ['octave']
-
   // only dials moved off their defaults are saved, so a retuned default
   // still reaches anyone who never touched that dial
   const STORAGE_KEY = 'iwb-dials-changed'
-  function loadSaved() {
-    try {
-      localStorage.removeItem('iwb-dials')
-      return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}
-    } catch (e) {
-      return {}
-    }
-  }
   function loadSettings() {
-    // dials that have since been retired (the old line dials) are dropped
-    const known = Object.entries(loadSaved())
-      .filter(([k]) => k in DEFAULT_SETTINGS && (showDials || PUBLIC_KEYS.includes(k)))
+    let saved = {}
+    try {
+      saved = JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}
+    } catch (e) {}
+    // dials that have since been retired are dropped
+    const known = Object.entries(saved).filter(([k, v]) => k in DEFAULT_SETTINGS && typeof v === typeof DEFAULT_SETTINGS[k])
     const loaded = { ...DEFAULT_SETTINGS, ...Object.fromEntries(known) }
     // a voice saved before the modelled bass replaced the synth
     if (!PRESETS[loaded.preset]) { loaded.preset = DEFAULT_SETTINGS.preset }
@@ -56,12 +45,7 @@
   }
   function saveSettings(s) {
     const changed = Object.fromEntries(Object.entries(s).filter(([k, v]) => v !== DEFAULT_SETTINGS[k]))
-    let saved = changed
-    if (!showDials) {
-      saved = Object.fromEntries(Object.entries(loadSaved()).filter(([k]) => !PUBLIC_KEYS.includes(k)))
-      PUBLIC_KEYS.forEach(k => { if (k in changed) { saved[k] = changed[k] } })
-    }
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(saved)) } catch (e) {}
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(changed)) } catch (e) {}
   }
 
   let settings = loadSettings()
@@ -251,17 +235,15 @@
       Tinny
     </label>
   </fieldset>
-  {#if showDials}
-    <button type="button" class="play-btn"
-      aria-expanded={dialsOpen} on:click={() => dialsOpen = !dialsOpen}>
-      Dials {dialsOpen ? '▴' : '▾'}
-    </button>
-  {/if}
+  <button type="button" class="play-btn"
+    aria-expanded={dialsOpen} on:click={() => dialsOpen = !dialsOpen}>
+    Sound {dialsOpen ? '▴' : '▾'}
+  </button>
 </div>
 {#if loadError}
   <p class="load-error" role="alert">The bass could not start: {loadError}</p>
 {/if}
-{#if showDials && dialsOpen}
+{#if dialsOpen}
   <Dials bind:settings {rig} {drift} defaults={DEFAULT_SETTINGS}></Dials>
 {/if}
 {#if sw}

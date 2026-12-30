@@ -3,7 +3,7 @@
 //
 //   npm run render                              # 2 choruses to render.wav
 //   npm run render -- --out /tmp/a.wav --songs 4 --seed 7
-//   npm run render -- --preset gut --set sustain=1.2,attack=0.7
+//   npm run render -- --preset gut --set sustain=1.2,attack=0.7     # a voice, with dials moved
 //   npm run render -- --style cooking --tempo 180
 import fs from 'fs'
 import { generateSongs } from './metrics.js'
@@ -11,7 +11,7 @@ import { OfflineEngine, wav } from './engine.js'
 import { articulate } from '../src/lib/Articulation.js'
 import { setKnobs } from '../src/lib/Knobs.js'
 import utils from '../src/lib/utils.js'
-import { DEFAULT_SETTINGS, PRESETS, engineValues } from '../src/audio/settings.js'
+import { DEFAULT_SETTINGS, PRESETS, applyPreset, engineValues } from '../src/audio/settings.js'
 import { toNote } from '../src/audio/noteEvent.js'
 
 function arg(name, fallback) {
@@ -21,15 +21,15 @@ function arg(name, fallback) {
   return (v === undefined || v.startsWith('--')) ? true : v
 }
 
-const settings = { ...DEFAULT_SETTINGS }
+const presetName = arg('preset', DEFAULT_SETTINGS.preset)
+if (!PRESETS[presetName]) { console.error(`no such preset: ${presetName} (${Object.keys(PRESETS).join(', ')})`); process.exit(2) }
+const settings = applyPreset({ ...DEFAULT_SETTINGS }, presetName)
 const moved = String(arg('set', '')).split(',').filter(Boolean).map(kv => kv.split('='))
 moved.forEach(([k, v]) => {
   if (!(k in settings)) { console.error(`no such dial: ${k}`); process.exit(2) }
   settings[k] = Number(v)
 })
 settings.tempo = Number(arg('tempo', settings.tempo))
-settings.preset = arg('preset', settings.preset)
-if (!PRESETS[settings.preset]) { console.error(`no such preset: ${settings.preset} (${Object.keys(PRESETS).join(', ')})`); process.exit(2) }
 const out = arg('out', 'render.wav')
 const seed = Number(arg('seed', 1))
 const sampleRate = Number(arg('rate', 48000))

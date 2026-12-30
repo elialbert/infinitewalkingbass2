@@ -6,6 +6,9 @@
 //! can swing in. They are a hair out of tune with each other and one dies
 //! faster, which gives the quick first drop, the long tail and the slow
 //! movement in the overtones that one loop alone does not have.
+//!
+//! What is heard is the string's push on the bridge (`Voice::push`), which
+//! is the loops' motion added up.
 
 use crate::filters::{Rng, TINY};
 use std::f32::consts::PI;
@@ -114,17 +117,28 @@ pub struct Pluck {
     pub width: f32,
     /// Skin and string noise in the pluck, 0 to 1.
     pub noise: f32,
+    /// How lopsided the pull is: 0.5 rises and falls alike.
+    pub lean: f32,
     /// Cents the note starts sharp, from the string being stretched.
     pub bite: f32,
+    /// Cents it starts flat, the finger sliding up to the note.
+    pub scoop: f32,
+    /// Cents the pitch wanders while it rings.
+    pub drift: f32,
+    /// The string's other direction of swing: its share of the sound, its
+    /// ring time as a share of `t60`, and how many cents sharp it is.
+    pub fast_share: f32,
+    pub fast_t60: f32,
+    pub detune: f32,
+    /// The string rattling on the fingerboard while it swings wide, 0 to 1.
+    pub growl: f32,
     pub gain: f32,
 }
 
 const SLOW: usize = 0;
 const FAST: usize = 1;
-/// The second direction: this much sharper, this share of the ring time.
-const FAST_DETUNE: f32 = 1.0 - 0.0009;
-const FAST_T60: f32 = 0.55;
-const MIX: [f32; 2] = [0.6, 0.5];
+/// How hard the fingerboard pushes back.
+const RATTLE: f32 = 0.08;
 
 /// One sounding note.
 pub struct Voice {
@@ -146,8 +160,21 @@ pub struct Voice {
     /// The same again, late and upside down: it puts the gaps in the
     /// overtones that plucking at one place along the string leaves.
     comb: usize,
+    mix: [f32; 2],
     bend: f32,
     bend_fall: f32,
+    scoop: f32,
+    scoop_fall: f32,
+    drift: f32,
+    drift_phase: f32,
+    drift_step: f32,
+    /// Where the string is, as its push on the bridge: the loops carry how
+    /// it moves, and this adds that up.
+    pub push: f32,
+    push_rate: f32,
+    /// The fingerboard: how far the string may swing before it touches.
+    board: f32,
+    rattle: f32,
     /// How loud it is now, roughly.
     pub level: f32,
     level_fall: f32,
@@ -171,8 +198,18 @@ impl Voice {
             excite_len: 0,
             excite_at: 0,
             comb: 1,
+            mix: [0.5; 2],
             bend: 0.0,
             bend_fall: (-1.0 / (0.05 * sr)).exp(),
+            scoop: 0.0,
+            scoop_fall: (-1.0 / (0.035 * sr)).exp(),
+            drift: 0.0,
+            drift_phase: 0.0,
+            drift_step: 0.0,
+            push: 0.0,
+            push_rate: 1.0 - (-2.0 * PI * 20.0 / sr).exp(),
+            board: 1.0,
+            rattle: 0.0,
             level: 0.0,
             level_fall: (-1.0 / (0.03 * sr)).exp(),
             sr,
@@ -191,9 +228,20 @@ impl Voice {
         self.remaining = n.length;
         self.mute = n.mute;
         self.delay[SLOW] = self.loops[SLOW].tune(n.freq, n.t60, n.t60_high, sr);
-        self.delay[FAST] = self.loops[FAST].tune(n.freq / FAST_DETUNE, n.t60 * FAST_T60, n.t60_high * 0.8, sr);
+        let sharp = 2f32.powf(n.detune / 1200.0);
+        self.delay[FAST] = self.loops[FAST].tune(n.freq * sharp, n.t60 * n.fast_t60.clamp(0.05, 1.0), n.t60_high * 0.8, sr);
+        let share = n.fast_share.clamp(0.0, 1.0);
+        self.mix = [1.1 * (1.0 - share), 1.1 * share];
         self.bend = 2f32.powf(n.bite * n.velocity / 1200.0) - 1.0;
+        self.scoop = 2f32.powf(-n.scoop / 1200.0) - 1.0;
+        self.drift = 2f32.powf(n.drift / 1200.0) - 1.0;
+        self.drift_phase = rng.unit() * 2.0 * PI;
+        self.drift_step = 2.0 * PI * (1.5 + 3.5 * rng.unit()) / sr;
         self.level = n.gain;
+        self.push = 0.0;
+        // A wide swing touches the board; as the note dies it stops.
+        self.board = self.push_rate * n.gain * (0.9 - 0.75 * n.growl.clamp(0.0, 1.0));
+        self.rattle = if n.growl > 0.0 { RATTLE / self.push_rate } else { 0.0 };
 
         // The pull: a smooth bump whose area is the note's loudness, with a
         // short hiss of skin on string at its start.
@@ -202,9 +250,12 @@ impl Voice {
         let hiss = ((0.004 * sr) as usize).min(cap);
         self.excite_len = width.max(hiss);
         self.excite[..self.excite_len].iter_mut().for_each(|x| *x = 0.0);
+        let lean = n.lean.clamp(0.15, 0.85);
         for i in 0..width {
             let ph = (i as f32 + 0.5) / width as f32;
-            self.excite[i] = n.gain * (1.0 - (2.0 * PI * ph).cos()) / width as f32;
+            // up to the top by `lean` of the way, then down
+            let up = if ph < lean { ph / lean } else { (1.0 - ph) / (1.0 - lean) };
+            self.excite[i] = n.gain * (1.0 - (PI * up).cos()) / width as f32;
         }
         let sigma = n.gain * n.noise * 0.06 / (hiss as f32).sqrt();
         let mut lp = 0.0f32;
@@ -243,11 +294,22 @@ impl Voice {
             }
             self.excite_at += 1;
         }
-        let tight = 1.0 / (1.0 + self.bend);
+        // Where it would swing past the fingerboard, the board pushes back.
+        let past = self.push - self.board;
+        if past > 0.0 && self.rattle > 0.0 {
+            x -= past * self.rattle;
+        }
+        self.drift_phase += self.drift_step;
+        if self.drift_phase > 2.0 * PI {
+            self.drift_phase -= 2.0 * PI;
+        }
+        let tight = 1.0 / ((1.0 + self.bend) * (1.0 + self.scoop) * (1.0 + self.drift * self.drift_phase.sin()));
         self.bend *= self.bend_fall;
+        self.scoop *= self.scoop_fall;
         let a = self.loops[SLOW].next(x, self.delay[SLOW] * tight);
         let b = self.loops[FAST].next(x, self.delay[FAST] * tight);
-        let out = a * MIX[SLOW] + b * MIX[FAST];
+        let out = a * self.mix[SLOW] + b * self.mix[FAST];
+        self.push += self.push_rate * (out - self.push) + TINY;
 
         self.age += 1;
         self.remaining -= 1.0;

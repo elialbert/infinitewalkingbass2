@@ -1,5 +1,5 @@
 import { toNote } from '../../src/audio/noteEvent.js'
-import { DEFAULT_SETTINGS, PRESETS, engineValues } from '../../src/audio/settings.js'
+import { DEFAULT_SETTINGS, PRESETS, VOICE_KEYS, applyPreset, engineValues } from '../../src/audio/settings.js'
 
 const settings = { ...DEFAULT_SETTINGS, laidBack: 10, humanize: 0 }
 const mid = () => 0.5
@@ -33,14 +33,40 @@ describe('toNote', () => {
 })
 
 describe('engineValues', () => {
-  it('sends the numeric dials and the preset as numbers', () => {
-    const values = engineValues({ ...DEFAULT_SETTINGS, preset: 'gut', style: 'hardbop' })
+  it('sends the engine its dials as numbers and keeps the page\'s own', () => {
+    const values = engineValues({ ...DEFAULT_SETTINGS, style: 'hardbop' })
     expect(values.sustain).toBe(DEFAULT_SETTINGS.sustain)
-    expect(values.sustainScale).toBe(PRESETS.gut.sustainScale)
+    expect(values.tempo).toBeUndefined()
+    expect(values.legato).toBeUndefined()
     expect(Object.values(values).every(v => typeof v === 'number')).toBe(true)
+  })
+})
+
+describe('applyPreset', () => {
+  it('sets a voice\'s dials over the defaults, whatever was there', () => {
+    const mine = { ...DEFAULT_SETTINGS, tempo: 180, octave: 1, growl: 1, sustain: 7 }
+    const gut = applyPreset(mine, 'gut')
+    expect(gut.preset).toBe('gut')
+    expect(gut.sustain).toBe(PRESETS.gut.values.sustain)
+    expect(gut.growl).toBe(PRESETS.gut.values.growl)
+    expect(gut.highRing).toBe(PRESETS.gut.values.highRing)
+    // the page's settings and the speaker's octave are not the voice's
+    expect(gut.tempo).toBe(180)
+    expect(gut.octave).toBe(1)
+  })
+
+  it('goes back to the default voice exactly', () => {
+    const back = applyPreset(applyPreset({ ...DEFAULT_SETTINGS }, 'fretless'), 'upright')
+    expect(back).toEqual(DEFAULT_SETTINGS)
   })
 
   it('falls back to the upright for a voice that no longer exists', () => {
-    expect(engineValues({ ...DEFAULT_SETTINGS, preset: 'classic' }).bodyScale).toBe(PRESETS.upright.bodyScale)
+    expect(applyPreset({ ...DEFAULT_SETTINGS }, 'classic').preset).toBe('upright')
+  })
+
+  it('only moves dials that exist', () => {
+    Object.values(PRESETS).forEach(p => {
+      Object.keys(p.values).forEach(k => expect(VOICE_KEYS).toContain(k))
+    })
   })
 })

@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte'
   import { STYLES } from './../lib/Knobs.js'
+  import { PRESETS, VOICE_KEYS, applyPreset } from './../audio/settings.js'
 
   export let settings
   export let rig
@@ -9,9 +10,14 @@
   export let drift = ''
 
   const pct = v => `${Math.round(v)}%`
+  const share = v => pct(v * 100)
   const ms = v => `${v > 0 ? '+' : ''}${v} ms`
+  const msec = v => `${v} ms`
   const db = v => `${v > 0 ? '+' : ''}${v} dB`
   const x = v => `×${Number(v).toFixed(2)}`
+  const secs = v => `${Number(v).toFixed(2)} s`
+  const hz = v => v >= 1000 ? `${(v / 1000).toFixed(1)} kHz` : `${v} Hz`
+  const cents = v => `${v} ¢`
 
   const groups = [
     {
@@ -26,60 +32,163 @@
     {
       name: 'Feel',
       dials: [
-        { key: 'legato', label: 'Legato', min: 0.4, max: 1, step: 0.01, fmt: v => pct(v * 100),
+        { key: 'legato', label: 'Legato', min: 0.4, max: 1, step: 0.01, fmt: share,
           hint: 'how much of the beat a note rings' },
         { key: 'shortChance', label: 'Short notes', min: 0, max: 40, step: 1, fmt: pct,
           hint: 'notes clipped short, mostly before a leap' },
         { key: 'popChance', label: 'Skip pop', min: 0, max: 100, step: 1, fmt: pct,
           hint: 'skips whose beat note is stopped short, leaving space' },
-        { key: 'tripletLegato', label: 'Triplet legato', min: 0.3, max: 1, step: 0.01, fmt: v => pct(v * 100),
+        { key: 'tripletLegato', label: 'Triplet legato', min: 0.3, max: 1, step: 0.01, fmt: share,
           hint: 'how much of its slot a triplet note rings' },
         { key: 'dynamics', label: 'Accents', min: 0, max: 2.5, step: 0.05, fmt: x },
         { key: 'ghost', label: 'Ghost notes', min: 0, max: 1.5, step: 0.05, fmt: x }
       ]
     },
     {
-      name: 'Tone',
+      name: 'Finger',
       dials: [
-        { key: 'octave', label: 'Octave', min: -1, max: 2, step: 1, fmt: v => v > 0 ? `+${v}` : `${v}` },
-        { key: 'attack', label: 'Pluck', min: 0, max: 1, step: 0.01, fmt: v => pct(v * 100),
-          hint: 'soft pad of the finger, up to a hard pull: brighter and snappier' },
-        { key: 'position', label: 'Pluck place', min: 0.06, max: 0.4, step: 0.01, fmt: v => pct(v * 100),
-          hint: 'how far from the bridge the string is pulled: near is nasal, far is round' },
-        { key: 'sustain', label: 'Ring', min: 0.3, max: 6, step: 0.1, fmt: v => `${Number(v).toFixed(1)} s`,
+        { key: 'attack', label: 'Pluck', min: 0, max: 1, step: 0.01, fmt: share,
+          hint: 'the soft pad of the finger, up to a hard pull: brighter and snappier' },
+        { key: 'position', label: 'Pluck place', min: 0.06, max: 0.45, step: 0.01, fmt: share,
+          hint: 'how far from the bridge the string is pulled: near is nasal, far is round and hollow' },
+        { key: 'variety', label: 'Variety', min: 0, max: 1.5, step: 0.05, fmt: share,
+          hint: 'how unlike one pluck is to the next: 0 is a machine' },
+        { key: 'touch', label: 'Touch', min: 0.3, max: 2.5, step: 0.05, fmt: x,
+          hint: 'how much louder an accented note is' },
+        { key: 'velBright', label: 'Accent bite', min: 0, max: 1.5, step: 0.05, fmt: x,
+          hint: 'how much brighter an accented note is' }
+      ]
+    },
+    {
+      name: 'Pluck noise',
+      dials: [
+        { key: 'thump', label: 'Thump', min: 0, max: 1.5, step: 0.01, fmt: share,
+          hint: 'the thud of the finger letting go, through the body' },
+        { key: 'thumpTone', label: 'Thump tone', min: 120, max: 900, step: 10, fmt: hz },
+        { key: 'thumpLength', label: 'Thump length', min: 4, max: 40, step: 1, fmt: msec },
+        { key: 'click', label: 'Click', min: 0, max: 1, step: 0.01, fmt: share,
+          hint: 'the fingertip\'s tick; Variety makes each one different' },
+        { key: 'clickTone', label: 'Click tone', min: 500, max: 4000, step: 50, fmt: hz },
+        { key: 'clickLength', label: 'Click length', min: 1, max: 12, step: 0.5, fmt: msec },
+        { key: 'hiss', label: 'String noise', min: 0, max: 1.5, step: 0.05, fmt: share,
+          hint: 'skin on string: noise that rings at the note\'s own pitch' }
+      ]
+    },
+    {
+      name: 'String',
+      dials: [
+        { key: 'sustain', label: 'Ring', min: 0.3, max: 8, step: 0.1, fmt: secs,
           hint: 'how long a held note takes to die away' },
-        { key: 'highRing', label: 'Overtone ring', min: 0.05, max: 1.5, step: 0.05, fmt: v => `${Number(v).toFixed(2)} s`,
+        { key: 'highRing', label: 'Overtone ring', min: 0.05, max: 1.5, step: 0.01, fmt: secs,
           hint: 'how long the brightness of a note lasts: short is old strings, long is new' },
-        { key: 'bite', label: 'String bite', min: 0, max: 60, step: 1, fmt: v => `${v} ¢` },
-        { key: 'fingerNoise', label: 'Finger noise', min: 0, max: 1, step: 0.01, fmt: v => pct(v * 100),
-          hint: 'the thump and hiss of each pluck' },
-        { key: 'body', label: 'Body', min: 0, max: 1.5, step: 0.05, fmt: v => pct(v * 100),
-          hint: 'how much wooden box over the bare string' },
-        { key: 'sympathetic', label: 'Open strings', min: 0, max: 1, step: 0.05, fmt: v => pct(v * 100),
-          hint: 'the other strings humming along' },
+        { key: 'openRing', label: 'Open strings', min: 1, max: 3, step: 0.1, fmt: x,
+          hint: 'how much longer and brighter an open string rings than a stopped one' },
+        { key: 'bloom', label: 'Thud', min: 0, max: 1, step: 0.01, fmt: share,
+          hint: 'share of each note that dies early: more is thud, less is ring' },
+        { key: 'bloomTime', label: 'Thud length', min: 0.1, max: 1, step: 0.01, fmt: share,
+          hint: 'how early that share dies, against the ring' },
+        { key: 'registerTilt', label: 'Low notes ring', min: 0, max: 1, step: 0.05, fmt: x,
+          hint: 'how much longer low notes ring than high ones' },
+        { key: 'growl', label: 'Growl', min: 0, max: 1, step: 0.01, fmt: share,
+          hint: 'the string rattling on the fingerboard while it swings wide' },
+        { key: 'shimmer', label: 'Shimmer', min: 0, max: 6, step: 0.1, fmt: cents,
+          hint: 'slow movement in the overtones of a long note' },
+        { key: 'bite', label: 'String bite', min: 0, max: 60, step: 1, fmt: cents,
+          hint: 'how sharp a hard note starts' },
+        { key: 'scoop', label: 'Slide in', min: 0, max: 40, step: 1, fmt: cents,
+          hint: 'now and then a note slides up into pitch' },
+        { key: 'drift', label: 'Pitch drift', min: 0, max: 10, step: 0.5, fmt: cents,
+          hint: 'the pitch wandering a little as a note rings' },
         { key: 'intonation', label: 'Intonation', min: 0, max: 15, step: 1, fmt: v => `±${v} ¢`,
           hint: 'how far off a stopped note may be: there are no frets' }
       ]
     },
     {
-      name: 'Mix',
+      name: 'Body',
       dials: [
+        { key: 'octave', label: 'Octave', min: -1, max: 2, step: 1, fmt: v => v > 0 ? `+${v}` : `${v}` },
+        { key: 'body', label: 'Box', min: 0, max: 2, step: 0.05, fmt: share,
+          hint: 'how much of the wooden body is heard' },
+        { key: 'string', label: 'Bare string', min: 0, max: 1.5, step: 0.05, fmt: share,
+          hint: 'the string alone, as a pickup on the bridge hears it' },
+        { key: 'bodySize', label: 'Size', min: 0.75, max: 1.3, step: 0.01, fmt: x,
+          hint: 'a bigger box rings lower' },
+        { key: 'bodyRing', label: 'Box ring', min: 0.4, max: 2.5, step: 0.05, fmt: x,
+          hint: 'sharper resonances: more character, and some notes louder than others' },
+        { key: 'air', label: 'Air', min: 0, max: 2, step: 0.05, fmt: share, hint: 'the air inside, near 60 Hz' },
+        { key: 'wood', label: 'Wood', min: 0, max: 2, step: 0.05, fmt: share, hint: '100 to 300 Hz' },
+        { key: 'honk', label: 'Honk', min: 0, max: 2, step: 0.05, fmt: share, hint: '400 to 700 Hz' },
+        { key: 'presence', label: 'Presence', min: 0, max: 2, step: 0.05, fmt: share, hint: '1 kHz and up' },
+        { key: 'topCut', label: 'Top', min: 600, max: 8000, step: 100, fmt: hz,
+          hint: 'nothing above this is heard: lower is a microphone further away' },
+        { key: 'lowCut', label: 'Bottom', min: 20, max: 120, step: 1, fmt: hz,
+          hint: 'nothing below this is heard' },
+        { key: 'sympathetic', label: 'Other strings', min: 0, max: 1, step: 0.05, fmt: share,
+          hint: 'the open strings humming along' },
+        { key: 'sympRing', label: 'Their ring', min: 0.5, max: 8, step: 0.1, fmt: secs }
+      ]
+    },
+    {
+      name: 'Tone',
+      dials: [
+        { key: 'drive', label: 'Drive', min: 0, max: 1, step: 0.01, fmt: share,
+          hint: 'a warm overload: adds overtones a small speaker can play' },
         { key: 'low', label: 'Low', min: -12, max: 12, step: 1, fmt: db },
         { key: 'mid', label: 'Mid', min: -12, max: 12, step: 1, fmt: db },
+        { key: 'midFreq', label: 'Mid at', min: 200, max: 2000, step: 10, fmt: hz },
         { key: 'high', label: 'High', min: -12, max: 12, step: 1, fmt: db },
-        { key: 'room', label: 'Room', min: 0, max: 0.6, step: 0.01, fmt: v => pct(v * 100) },
-        { key: 'roomSize', label: 'Room size', min: 0.3, max: 4, step: 0.1, fmt: v => `${Number(v).toFixed(1)} s` },
         { key: 'compression', label: 'Squash', min: 1, max: 12, step: 0.5, fmt: v => `${v}:1` },
+        { key: 'threshold', label: 'Squash from', min: -40, max: 0, step: 1, fmt: db },
+        { key: 'compAttack', label: 'Squash attack', min: 1, max: 50, step: 1, fmt: msec,
+          hint: 'longer lets more of each pluck through' },
+        { key: 'compRelease', label: 'Squash release', min: 30, max: 600, step: 10, fmt: msec }
+      ]
+    },
+    {
+      name: 'Room',
+      dials: [
+        { key: 'room', label: 'Room', min: 0, max: 0.6, step: 0.01, fmt: share },
+        { key: 'roomSize', label: 'Room size', min: 0.3, max: 4, step: 0.1, fmt: v => `${Number(v).toFixed(1)} s` },
+        { key: 'roomTone', label: 'Room tone', min: 800, max: 8000, step: 100, fmt: hz,
+          hint: 'lower is a room with curtains and people in it' },
+        { key: 'roomWidth', label: 'Room width', min: 0, max: 1.5, step: 0.05, fmt: share },
         { key: 'volume', label: 'Volume', min: -24, max: 6, step: 1, fmt: db }
       ]
     }
   ]
 
-  const presets = [
-    { value: 'upright', label: 'Upright' },
-    { value: 'gut', label: 'Gut strings' },
-    { value: 'pickup', label: 'Pickup only' }
-  ]
+  // Choosing a voice sets every voice dial; they can be moved on from there.
+  function choosePreset(name) {
+    settings = applyPreset(settings, name)
+  }
+  $: presetValues = applyPreset(settings, settings.preset)
+  $: moved = VOICE_KEYS.filter(k => settings[k] !== presetValues[k]).length
+
+  // The settings as text, to keep or to send to someone.
+  let copied = ''
+  async function copySettings() {
+    const text = JSON.stringify(settings)
+    try {
+      await navigator.clipboard.writeText(text)
+      copied = 'copied'
+    } catch (e) {
+      copied = 'could not copy'
+    }
+    setTimeout(() => { copied = '' }, 1500)
+  }
+  function pasteSettings() {
+    const text = window.prompt('Paste settings copied from this panel:')
+    if (!text) { return }
+    try {
+      const given = JSON.parse(text)
+      const next = { ...settings }
+      Object.keys(defaults).forEach(k => { if (typeof given[k] === typeof defaults[k]) { next[k] = given[k] } })
+      settings = next
+    } catch (e) {
+      copied = 'not settings'
+      setTimeout(() => { copied = '' }, 1500)
+    }
+  }
 
   function reset(keys) {
     const next = { ...settings }
@@ -124,10 +233,10 @@
         {#each Object.entries(STYLES) as [value, s]}<option {value}>{s.label}</option>{/each}
       </select>
     </label>
-    <label class="preset">
+    <label class="preset" title={PRESETS[settings.preset]?.about || ''}>
       <span>Voice</span>
-      <select bind:value={settings.preset}>
-        {#each presets as p}<option value={p.value}>{p.label}</option>{/each}
+      <select value={settings.preset} on:change={e => choosePreset(e.currentTarget.value)}>
+        {#each Object.entries(PRESETS) as [value, p]}<option {value}>{p.label}</option>{/each}
       </select>
     </label>
     <div class="scope-wrap">
@@ -138,6 +247,10 @@
       Reset all
     </button>
   </div>
+  <p class="note voice">
+    {PRESETS[settings.preset]?.about || ''}{#if moved}, with {moved} dial{moved > 1 ? 's' : ''} moved
+      <button type="button" class="btn reset" on:click={() => choosePreset(settings.preset)}>back to the voice</button>{/if}
+  </p>
   <div class="groups">
     {#each groups as group}
       <fieldset class="group">
@@ -158,7 +271,12 @@
     {/each}
   </div>
   {#if drift}<p class="note">line drifting past the style: {drift}</p>{/if}
-  <p class="tip">Double-click a slider to reset it. Settings are remembered in this browser.</p>
+  <p class="tip">
+    Double-click a slider to reset it. Settings are remembered in this browser.
+    <button type="button" class="btn reset" on:click={copySettings}>copy settings</button>
+    <button type="button" class="btn reset" on:click={pasteSettings}>paste settings</button>
+    {copied}
+  </p>
 </section>
 
 <style>
@@ -268,6 +386,9 @@
     font-variant-numeric: tabular-nums;
     color: #555;
     white-space: nowrap;
+  }
+  .note.voice {
+    margin: -0.25rem 0 0.6rem;
   }
   .note {
     color: #888;

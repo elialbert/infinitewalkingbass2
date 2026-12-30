@@ -48,8 +48,8 @@ fn cents_off(x: &[f32], near: f32) -> f32 {
 #[test]
 fn every_dial_has_one_number() {
     assert_eq!(param_id("octave"), Some(0));
-    assert_eq!(param_id("volume"), Some(16));
-    assert_eq!(param_id("bodyScale"), Some(20));
+    assert!(param_id("volume").is_some());
+    assert!(param_id("growl").is_some());
     assert_eq!(param_id("tempo"), None);
 }
 
@@ -59,6 +59,10 @@ fn notes_are_in_tune() {
         let mut e = Engine::new(SR, 1);
         set(&mut e, "intonation", 0.0);
         set(&mut e, "bite", 0.0);
+        set(&mut e, "scoop", 0.0);
+        set(&mut e, "drift", 0.0);
+        set(&mut e, "growl", 0.0);
+        set(&mut e, "sustain", 4.0);
         set(&mut e, "sympathetic", 0.0);
         e.note(0.0, midi, 0.8, SR as f64 * 3.0, false);
         let x = render(&mut e, 2.2);
@@ -72,6 +76,10 @@ fn stays_in_bounds_and_finite_when_hammered() {
     let mut e = Engine::new(SR, 3);
     set(&mut e, "volume", 6.0);
     set(&mut e, "compression", 12.0);
+    set(&mut e, "growl", 1.0);
+    set(&mut e, "drive", 1.0);
+    set(&mut e, "variety", 1.5);
+    set(&mut e, "sustain", 8.0);
     for i in 0..400 {
         e.note(i as f64 * 1800.0, 28.0 + (i * 7 % 30) as f32, 1.0, 1700.0, i % 3 == 0);
     }

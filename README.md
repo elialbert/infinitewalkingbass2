@@ -12,7 +12,7 @@ Walking bass, playing in the background forever.
 
 ```sh
 npm install
-npm run dev          # the page, on localhost:5000 (add ?dials=1 for the dials)
+npm run dev          # the page, on localhost:5000 (the Sound button opens the dials)
 npm test             # the line generator and the note conversion
 npm run analyze      # how the lines measure up against the corpus
 ```
@@ -32,7 +32,10 @@ npm run build && npm run check:page   # the page in headless Chrome, muted
 ```
 
 The dials in `src/audio/settings.js` reach the engine by name: a dial the
-engine should hear is added there and to `PARAMS` in `dsp/src/engine.rs`.
+engine should hear is added there, to `dials!` in `dsp/src/engine.rs` with
+the same resting value, and to a group in `src/components/Dials.svelte`.
+The voices (`PRESETS`, in `settings.js`) are the default with some dials
+moved.
 
 ---
 

@@ -74,6 +74,12 @@ pub unsafe extern "C" fn wb_param_id(name: *const u8, len: usize) -> i32 {
     std::str::from_utf8(bytes).ok().and_then(engine::param_id).map_or(-1, |i| i as i32)
 }
 
+/// Where dial `id` rests, or NaN if there is no such dial.
+#[no_mangle]
+pub extern "C" fn wb_param_default(id: i32) -> f32 {
+    engine::PARAMS.get(id as usize).map_or(f32::NAN, |p| p.1)
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn wb_set_param(rig: *mut Rig, id: i32, value: f32) {
     if id >= 0 {

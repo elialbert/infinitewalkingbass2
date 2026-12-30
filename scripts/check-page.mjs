@@ -2,6 +2,7 @@
 // see that the engine loads and that level reaches the meter.
 //
 //   npm run build && npm run check:page
+//   SHOT=panel.png npm run check:page     # and a picture of the sound panel
 //
 // Nothing is heard: Chrome is given no audio output.
 import fs from 'fs'
@@ -27,7 +28,7 @@ const server = http.createServer((req, res) => {
   fs.createReadStream(f).pipe(res)
 })
 await new Promise(ok => server.listen(0, '127.0.0.1', ok))
-const base = `http://127.0.0.1:${server.address().port}/?dials=1`
+const base = `http://127.0.0.1:${server.address().port}/`
 
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'iwb-chrome-'))
 const chrome = spawn(chromeBin, [
@@ -86,10 +87,18 @@ try {
   await cdp('Runtime.enable'); await cdp('Log.enable'); await cdp('Page.enable')
   await cdp('Page.navigate', { url: base })
   await until(`[...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Play')`, 15000, 'the page')
-  await click('Dials')
+  await click('Sound')
   await until(`document.querySelector('.meter > div')`, 5000, 'the dials panel')
   await js(`window.__meter = 0; setInterval(() => { window.__meter = Math.max(window.__meter, parseFloat(document.querySelector('.meter > div')?.style.width) || 0) }, 30); return true`)
   check(await js(`return ${METER}`) === 0, 'silent before Play')
+  // SHOT=file.png keeps a picture of the panel at a phone's width
+  if (process.env.SHOT) {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
+    await sleep(300)
+    const shot = await cdp('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true })
+    fs.writeFileSync(process.env.SHOT, Buffer.from(shot.result.data, 'base64'))
+    await cdp('Emulation.clearDeviceMetricsOverride')
+  }
 
   await click('Play')
   await until(`[...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Pause')`, 15000, 'the engine to load')
@@ -106,6 +115,16 @@ try {
   const quiet = await js(`return ${METER}`)
   check(quiet > 0 && quiet < playing - 15, 'the volume dial reaches the engine', `${quiet.toFixed(0)}%`)
 
+  // every voice in turn, back at full volume
+  await js(`const r = [...document.querySelectorAll('label.dial')].find(l => l.textContent.includes('Volume')).querySelector('input'); r.value = 0; r.dispatchEvent(new Event('input', { bubbles: true })); return true`)
+  const voices = await js(`return [...[...document.querySelectorAll('label.preset')].find(l => l.textContent.includes('Voice')).querySelector('select').options].map(o => o.value)`)
+  for (const voice of voices) {
+    await js(`const s = [...document.querySelectorAll('label.preset')].find(l => l.textContent.includes('Voice')).querySelector('select'); s.value = ${JSON.stringify(voice)}; s.dispatchEvent(new Event('change', { bubbles: true })); return true`)
+    await sleep(300); await js(`return ${METER}`); await sleep(1200)
+    const level = await js(`return ${METER}`)
+    check(level > 20, `the ${voice} voice sounds`, `${level.toFixed(0)}%`)
+  }
+
   await click('Pause')
   await sleep(2500); await js(`return ${METER}`); await sleep(1000)
   const paused = await js(`return ${METER}`)
@@ -117,6 +136,7 @@ try {
 } finally {
   chrome.kill()
   server.close()
-  fs.rmSync(profile, { recursive: true, force: true })
+  // Chrome may still be writing as it goes
+  try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch (e) {}
 }
 process.exit(failed ? 1 : 0)

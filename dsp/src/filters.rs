@@ -111,6 +111,10 @@ impl OnePole {
         OnePole { a: 1.0 - (-2.0 * PI * freq / sr).exp(), y: 0.0 }
     }
 
+    pub fn set(&mut self, freq: f32, sr: f32) {
+        self.a = 1.0 - (-2.0 * PI * (freq / sr).min(0.45)).exp();
+    }
+
     #[inline]
     pub fn next(&mut self, x: f32) -> f32 {
         self.y += self.a * (x - self.y) + TINY;

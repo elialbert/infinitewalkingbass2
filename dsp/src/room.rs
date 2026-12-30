@@ -15,6 +15,7 @@ pub struct Room {
     seconds: [f32; 8],
     gain: [f32; 8],
     dull: [OnePole; 8],
+    width: f32,
 }
 
 impl Room {
@@ -29,16 +30,21 @@ impl Room {
             seconds: LINES_MS.map(|ms| len(ms) as f32 / sr),
             gain: [0.0; 8],
             dull: [OnePole::new(3200.0, sr); 8],
+            width: 1.0,
         };
-        room.set_decay(1.2);
+        room.set(1.2, 3200.0, 1.0, sr);
         room
     }
 
-    /// Seconds for the room to fall 60 dB.
-    pub fn set_decay(&mut self, t60: f32) {
+    /// `t60` seconds for the room to fall 60 dB; `tone` Hz above which
+    /// its walls soak the sound up; how wide it is, 0 one point to 1 and
+    /// past.
+    pub fn set(&mut self, t60: f32, tone: f32, width: f32, sr: f32) {
         for i in 0..8 {
             self.gain[i] = 10f32.powf(-3.0 * self.seconds[i] / t60.max(0.05));
+            self.dull[i].set(tone.clamp(300.0, 16000.0), sr);
         }
+        self.width = width.clamp(0.0, 2.0);
     }
 
     /// The room's answer to `x`, left and right, with none of `x` in it.
@@ -66,7 +72,8 @@ impl Room {
         }
         let l = out[0] - out[2] + out[4] - out[6];
         let r = out[1] - out[3] + out[5] - out[7];
-        (l * 0.5, r * 0.5)
+        let (mid, side) = ((l + r) * 0.25, (l - r) * 0.25 * self.width);
+        (mid + side, mid - side)
     }
 }
 
@@ -77,22 +84,22 @@ pub struct Squash {
     attack: f32,
     release: f32,
     ratio: f32,
+    threshold: f32,
     makeup: f32,
 }
 
-const THRESHOLD: f32 = -24.0;
 const KNEE: f32 = 6.0;
 
 impl Squash {
     pub fn new(sr: f32) -> Squash {
-        let mut s = Squash { env_db: 0.0, attack: (-1.0 / (0.005 * sr)).exp(), release: (-1.0 / (0.15 * sr)).exp(), ratio: 4.0, makeup: 1.0 };
-        s.set_ratio(4.0);
+        let mut s = Squash { env_db: 0.0, attack: 0.0, release: 0.0, ratio: 4.0, threshold: -24.0, makeup: 1.0 };
+        s.set(4.0, -24.0, 0.005, 0.15, sr);
         s
     }
 
     /// dB taken off a signal at `db`.
     fn cut(&self, db: f32) -> f32 {
-        let over = db - THRESHOLD;
+        let over = db - self.threshold;
         let slope = 1.0 - 1.0 / self.ratio;
         if over <= -KNEE / 2.0 {
             0.0
@@ -103,8 +110,12 @@ impl Squash {
         }
     }
 
-    pub fn set_ratio(&mut self, ratio: f32) {
+    /// `attack` and `release` in seconds, `threshold` in dB.
+    pub fn set(&mut self, ratio: f32, threshold: f32, attack: f32, release: f32, sr: f32) {
         self.ratio = ratio.max(1.0);
+        self.threshold = threshold.clamp(-60.0, 0.0);
+        self.attack = (-1.0 / (attack.max(0.0002) * sr)).exp();
+        self.release = (-1.0 / (release.max(0.005) * sr)).exp();
         self.makeup = 10f32.powf(0.6 * self.cut(0.0) / 20.0);
     }
 
