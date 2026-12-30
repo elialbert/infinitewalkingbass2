@@ -1,19 +1,38 @@
 <script>
+  import StaffLine from './StaffLine.svelte'
+
   export let songWriter
-  export let currentBeatNumber;
+  export let currentBeatNumber
+  // 'notes' (the default), 'sheet' or 'both': the staff is laid out only
+  // when it is asked for
+  export let view = 'notes'
 </script>
 
 <div class='score'>
-  <div class='form'>
-    {songWriter.formName} in {songWriter.key}
-    · chorus {songWriter.chorusInKey + 1} of {songWriter.chorusesInKey}
+  <div class='header'>
+    <div class='form'>
+      {songWriter.formName} in {songWriter.key}
+      · chorus {songWriter.chorusInKey + 1} of {songWriter.chorusesInKey}
+    </div>
+    <div class='view-toggle' role='group' aria-label='Score view'>
+      {#each [['notes', 'Notes'], ['sheet', 'Sheet'], ['both', 'Both']] as [mode, label]}
+        <button
+          type='button'
+          class='view-btn'
+          class:active={view === mode}
+          aria-pressed={view === mode}
+          on:click={() => view = mode}
+        >{label}</button>
+      {/each}
+    </div>
   </div>
-  {#each songWriter.sections() as section}
+  {#each songWriter.sections() as section, sectionIdx}
     <div class='section'>
       {section.part}
       {#if section.twoFeel}<span class='feel'>two-feel, then walking</span>{/if}
     </div>
-    {#each section.lines as line}
+    {#each section.lines as line, lineIdx}
+      {#if view !== 'sheet'}
       <div class='line'>
         {#each line.bars as bar}
           <!-- a bar is four equal columns, one per beat; a chord sits over
@@ -37,6 +56,17 @@
           </div>
         {/each}
       </div>
+      {/if}
+      {#if view !== 'notes'}
+        <StaffLine
+          {line}
+          key={songWriter.key}
+          showTimeSig={sectionIdx === 0 && lineIdx === 0}
+          showChords={view === 'sheet'}
+          notesVersion={songWriter.notes}
+          {currentBeatNumber}
+        />
+      {/if}
     {/each}
   {/each}
 </div>
@@ -50,9 +80,49 @@
     text-align: left;
   }
 
+  .header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
   .form {
     font-size: 0.9em;
     color: #555;
+  }
+
+  .view-toggle {
+    display: inline-flex;
+    border: 1px solid #555;
+    border-radius: 4px;
+    overflow: hidden;
+  }
+
+  .view-btn {
+    border: none;
+    border-right: 1px solid #555;
+    border-radius: 0;
+    background: none;
+    color: #333;
+    padding: 0.2rem 0.6rem;
+    font-size: 0.8em;
+    cursor: pointer;
+    margin: 0;
+  }
+
+  .view-btn:last-child {
+    border-right: none;
+  }
+
+  .view-btn:hover {
+    background: rgba(0, 0, 0, 0.05);
+  }
+
+  .view-btn.active {
+    background: #333;
+    color: #fff;
   }
 
   .section {
