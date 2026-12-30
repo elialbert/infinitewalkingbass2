@@ -66,7 +66,22 @@ it('stays in a key for the form\'s choruses, then modulates into the next key', 
   }
   utils.seed(null)
   expect(keys.slice(0, 4)).toEqual(['C', 'C', 'C', 'C'])
-  expect(keys[4]).toEqual('G')
+  // up a 5th, a 4th, a half step or a minor 3rd
+  expect(['G', 'F', 'Db', 'Eb']).toContain(keys[4])
+})
+
+it('visits all twelve keys before coming back to one', () => {
+  utils.seed(12)
+  let sw = new SongWriter(0, null, 'ABA')
+  const keys = [sw.key]
+  while (keys.length < 12) {
+    sw.generate()
+    sw.gather()
+    sw = new SongWriter(0, sw)
+    if (sw.chorusInKey === 0) { keys.push(sw.key) }
+  }
+  utils.seed(null)
+  expect(new Set(keys).size).toEqual(12)
 })
 
 it('carries the line into the next chorus', () => {

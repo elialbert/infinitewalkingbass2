@@ -7,6 +7,7 @@ import { Chord, Note, Scale } from 'tonal'
 import SongWriter from '../src/lib/SongWriter.js'
 import utils from '../src/lib/utils.js'
 import { articulate } from '../src/lib/Articulation.js'
+import { setPersona } from '../src/lib/Knobs.js'
 
 export const RANGE = { low: Note.midi('E1'), high: Note.midi('F3') }
 
@@ -48,6 +49,7 @@ export function generateSongs(songs, seed) {
     prev = sw
   }
   utils.seed(null)
+  setPersona(null)
   return result
 }
 
@@ -91,7 +93,9 @@ function rhythm(songWriters) {
     afterFill: 0, fillAfterFill: 0, sameFill: 0, windows: 0, quietWindows: 0,
     mains: 0, shorts: 0, lllsBars: 0, artPairs: 0, sameArt: 0
   }
-  const previous = utils.random
+  // articulation draws its own numbers: borrow the random source and put
+  // back the very one that was there
+  const previous = utils.source()
   utils.seed(99)
   songWriters.forEach(sw => {
     const articulated = articulate(sw.flatten(sw.notes))
@@ -99,7 +103,7 @@ function rhythm(songWriters) {
     let prev = null
     let run = []
     bars.forEach((bar, bi) => {
-      if (bar.twoFeel || bar.pedal) { prev = null; run = []; return }
+      if (!bar.walking) { prev = null; run = []; return }
       c.bars++
       const beats = articulated.slice(bi * 4, bi * 4 + 4)
       const nextBeats = articulated.slice(bi * 4 + 4, bi * 4 + 8)
@@ -130,6 +134,8 @@ function rhythm(songWriters) {
       const pattern = beats.map(events => {
         if (events.length > 1) { return 'L' }
         const e = events.find(x => x)
+        // nothing plucked: a rest, or a note tied over from the beat before
+        if (!e) { return 'L' }
         c.mains++
         const short = e.length < 0.6
         if (short) { c.shorts++ }
@@ -171,15 +177,17 @@ function rhythm(songWriters) {
 // figure of hard bop walking, root then a chromatic climb up a 4th
 // (D E F F# into G), over bars that start on the root and move up a 4th.
 function story(songWriters) {
-  const c = { heard: 0, sameBar: 0, sameBeat1: 0, up4: 0, up4Figure: 0, leaps: 0, intervals: 0, beat2: 0, bars: 0 }
+  const c = { heard: 0, sameBar: 0, sameBeat1: 0, sameBeat1Class: 0, varied: 0, shifted: 0, replayRuns: 0, up4: 0, up4Figure: 0, leaps: 0, intervals: 0, beat2: 0, bars: 0 }
   let seen = null
   songWriters.forEach(sw => {
     if (sw.chorusInKey === 0 || !seen) { seen = new Map() }
     const bars = sw.bars()
     bars.forEach((bar, i) => {
-      if (bar.twoFeel || bar.pedal) { return }
+      if (!bar.walking) { return }
       const midis = bar.beats.map(b => Note.midi(b.note))
       c.bars++
+      const whole = (b) => b && (b.replayed === 'exact' || b.replayed === 'shifted')
+      if (whole(bar) && whole(bar.lastBar)) { c.replayRuns++ }
       if (Chord.get(bar.chordAt(1)).notes.map(Note.chroma).includes(midis[1] % 12)) { c.beat2++ }
       for (let k = 1; k < 4; k++) {
         c.intervals++
@@ -190,8 +198,14 @@ function story(songWriters) {
       const before = seen.get(key)
       if (before) {
         c.heard++
+        // one bucket each: the same bar, the same bar an octave away, or
+        // the same opening (beats 1 and 2) with another ending
+        const octave = (m) => [12, -12].some(o => m.every((v, k) => v + o === midis[k]))
         if (before.some(m => m.join() === midis.join())) { c.sameBar++ }
+        else if (before.some(octave)) { c.shifted++ }
+        else if (before.some(m => m[0] === midis[0] && m[1] === midis[1])) { c.varied++ }
         if (before.some(m => m[0] === midis[0])) { c.sameBeat1++ }
+        if (before.some(m => (m[0] - midis[0]) % 12 === 0)) { c.sameBeat1Class++ }
       }
       seen.set(key, [...(before || []), midis])
       if (!bar.chord2 && bar.nextBarFirstNote && Note.chroma(Chord.get(bar.chord).tonic) === midis[0] % 12 &&
@@ -207,8 +221,164 @@ function story(songWriters) {
     beat2ChordTone: r(c.beat2, c.bars),
     leapsInBar: r(c.leaps, c.intervals),
     recallSameBar: r(c.sameBar, c.heard),
+    recallVariedBar: r(c.varied, c.heard),
+    recallShiftedBar: r(c.shifted, c.heard),
+    recallVariedOrExact: r(c.sameBar + c.varied + c.shifted, c.heard),
+    replayedBarsRunning: c.replayRuns,
     recallSameBeat1: r(c.sameBeat1, c.heard),
+    recallSameBeat1Class: r(c.sameBeat1Class, c.heard),
     stockFigureUp4: r(c.up4Figure, c.up4)
+  }
+}
+
+const mean = (values) => values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0
+const percentile = (values, p) => {
+  const sorted = values.slice().sort((a, b) => a - b)
+  return sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] : 0
+}
+
+// The larger shapes: voice leading across barlines and inside two-chord
+// bars, whether a bar goes the way its phrase does, sequences answered,
+// how a tune's choruses differ in register and loudness, and the rare
+// moves (see Delights.js). Each rate says what it is a fraction of.
+function nextGen(songWriters) {
+  const c = {
+    walking: 0, beat4Octaves: 0,
+    entries: 0, stepEntries: 0, bounces: 0,
+    splits: 0, splitStep: 0, splitFourthFifth: 0,
+    arcBars: 0, arcAligned: 0,
+    seqPairs: 0, seqEcho: 0, seqOpening: 0, plainOpening: 0, plainPairs: 0, plainEcho: 0,
+    bars: 0, tied: 0, stopTime: 0, transitions: 0, walkIns: 0,
+    sounded: 0, soundedBad: 0,
+    colorNotes: 0, colorUnresolved: 0
+  }
+  const all = songWriters.flatMap(sw => sw.bars())
+  // the first two intervals of a bar's shape
+  const opening = (bar) => bar.shape ? bar.shape.split(',').slice(0, 2).join() : null
+  all.forEach((bar, i) => {
+    c.bars++
+    if (bar.beats.some(b => (b.fill && b.fill.kind === 'tie') || b.bounce)) { c.tied++ }
+    if (bar.stopTime) { c.stopTime++ }
+    const next = all[i + 1]
+    if (bar.line.twoFeel && next && !next.line.twoFeel) {
+      c.transitions++
+      if (bar.walkIn) { c.walkIns++ }
+    }
+    if (!bar.walking) { return }
+    c.walking++
+    const m = bar.beats.map(b => Note.midi(b.note))
+    if (Math.abs(m[3] - m[2]) === 12) { c.beat4Octaves++ }
+    const prev = all[i - 1]
+    if (prev && prev.walking) {
+      const p4 = Note.midi(prev.beats[3].note)
+      c.entries++
+      const into = Math.abs(m[0] - p4)
+      if (into >= 1 && into <= 2) {
+        c.stepEntries++
+        if (m[1] === p4) { c.bounces++ }
+      }
+      if (!bar.sequenceOf) {
+        c.plainPairs++
+        if (bar.shape === prev.shape) { c.plainEcho++ }
+        if (opening(bar) === opening(prev)) { c.plainOpening++ }
+      }
+    }
+    if (bar.sequenceOf && bar.sequenceOf.walking) {
+      c.seqPairs++
+      if (bar.shape === bar.sequenceOf.shape) { c.seqEcho++ }
+      if (opening(bar) === opening(bar.sequenceOf)) { c.seqOpening++ }
+    }
+    if (bar.chord2) {
+      c.splits++
+      const into = Math.abs(m[2] - m[1])
+      if (into >= 1 && into <= 2) { c.splitStep++ }
+      if (into === 5 || into === 7) { c.splitFourthFifth++ }
+    }
+    const target = Note.midi(bar.nextBarFirstNote)
+    if (bar.direction && target !== null) {
+      c.arcBars++
+      const way = bar.direction === 'up' ? 1 : -1
+      const mid = (m[1] + m[2]) / 2 - (m[0] + target) / 2
+      if (mid * way > 0 || (mid === 0 && (m[1] - m[0]) * way > 0)) { c.arcAligned++ }
+    }
+    // b9 and b13 over a dominant resolving down a 5th to a minor chord
+    ;[1, 2].forEach(k => {
+      const chord = Chord.get(bar.chordAt(k))
+      const to = Chord.get(k === 1 && bar.chord2 ? bar.chord2 : bar.nextChord)
+      if (chord.type !== 'dominant seventh' || !to.tonic || !/minor|half-dim/.test(to.type)) { return }
+      const root = Note.chroma(chord.tonic)
+      if ((Note.chroma(to.tonic) - root + 12) % 12 !== 5) { return }
+      const pc = (m[k] - root + 120) % 12
+      if (pc === 1 || pc === 8) {
+        c.colorNotes++
+        if (Math.abs(m[k + 1] - m[k]) !== 1) { c.colorUnresolved++ }
+      }
+    })
+  })
+
+  // everything that sounds, fills and pickups included
+  songWriters.forEach(sw => sw.flatten(sw.notes).forEach(events => events.forEach(e => {
+    if (!e) { return }
+    c.sounded++
+    const midi = Note.midi(e.note)
+    if (midi === null || midi < RANGE.low || midi > RANGE.high || awkwardSpelling.test(e.note)) { c.soundedBad++ }
+  })))
+
+  // per tune (the choruses in one key): how far apart its choruses sit, in
+  // register and in loudness. Loudness is read off the note on each beat,
+  // not the fills, which are soft whatever the bar is doing.
+  const tunes = []
+  songWriters.forEach(sw => {
+    if (sw.chorusInKey === 0 || !tunes.length) { tunes.push([]) }
+    tunes[tunes.length - 1].push(sw)
+  })
+  const primary = (sw) => sw.flatten(sw.notes).map(events => events[0]).filter(e => e && e.at !== undefined).map(e => e.velocity)
+  const pitches = (bars) => bars.flatMap(bar => bar.beats.map(b => Note.midi(b.note))).filter(v => v !== null)
+  const spread = (values) => values.length ? Math.max(...values) - Math.min(...values) : 0
+  const long = tunes.filter(t => t.length >= 3 && t[0].chorusInKey === 0)
+  const whole = tunes.filter(t => t[0].chorusInKey === 0 && t.length === t[0].chorusesInKey)
+  const bridges = songWriters.filter(sw => sw.sections().some(x => x.part === 'b') && sw.sections().some(x => x.part === 'a'))
+  const part = (sw, name) => sw.sections().filter(x => x.part === name).flatMap(x => x.lines.flatMap(l => l.bars)).filter(b => !b.twoFeel)
+
+  const events = (songWriters[0] ? songWriters[0].delights.events : []).slice().sort((a, b) => a.pos - b.pos)
+  const kinds = {}
+  events.forEach(e => bump(kinds, e.kind))
+  let repeats = 0
+  let closest = Infinity
+  events.forEach((e, i) => {
+    if (!i) { return }
+    if (events[i - 1].kind === e.kind) { repeats++ }
+    closest = Math.min(closest, e.pos - events[i - 1].pos)
+  })
+
+  const r = (a, b) => b ? a / b : 0
+  return {
+    beat4OctaveJumps: r(c.beat4Octaves, c.walking),
+    barlineBounceBack: r(c.bounces, c.stepEntries),
+    barlineBounceBackAll: r(c.bounces, c.entries),
+    splitBeat2Step: r(c.splitStep, c.splits),
+    splitBeat2FourthFifth: r(c.splitFourthFifth, c.splits),
+    arcAlignment: r(c.arcAligned, c.arcBars),
+    sequenceEcho: r(c.seqEcho, c.seqPairs),
+    plainEcho: r(c.plainEcho, c.plainPairs),
+    sequenceOpening: r(c.seqOpening, c.seqPairs),
+    plainOpening: r(c.plainOpening, c.plainPairs),
+    colorUnresolved: r(c.colorUnresolved, c.colorNotes),
+    soundedInvalid: r(c.soundedBad, c.sounded),
+    chorusRegisterDelta: mean(long.map(t => spread(t.map(sw => mean(pitches(sw.bars())))))),
+    chorusDynamicSpread: mean(long.map(t => spread(t.map(sw => mean(primary(sw)))))),
+    tuneDynamicRange: mean(whole.map(t => {
+      const v = t.flatMap(primary)
+      return percentile(v, 0.95) - percentile(v, 0.05)
+    })),
+    bridgeContrast: mean(bridges.map(sw => Math.abs(mean(pitches(part(sw, 'b'))) - mean(pitches(part(sw, 'a')))))),
+    tiedSyncopations: r(c.tied, c.bars),
+    stopTimeBars: r(c.stopTime, c.bars),
+    twoFeelWalkIns: r(c.walkIns, c.transitions),
+    spicePerChorus: r(events.length, songWriters.length),
+    spiceKinds: kinds,
+    spiceRepeats: repeats,
+    spiceClosest: events.length > 1 ? closest : null
   }
 }
 
@@ -233,9 +403,10 @@ export function analyze(songWriters) {
     allBars.forEach(bar => {
       if (bar.twoFeel) { c.twoFeelBars++ }
       if (bar.pedal) { c.pedalBars++ }
+      if (bar.hemiola) { c.hemiolaBars = (c.hemiolaBars || 0) + 1 }
     })
     c.totalBars = (c.totalBars || 0) + allBars.length
-    const bars = allBars.filter(bar => !bar.twoFeel && !bar.pedal)
+    const bars = allBars.filter(bar => bar.walking)
     const line = []
     bars.forEach((bar, bi) => {
       c.bars++
@@ -362,6 +533,7 @@ export function analyze(songWriters) {
     leapsOverFifth: r(c.bigLeaps, c.intervals),
     twoFeelBars: r(c.twoFeelBars, c.totalBars),
     pedalBars: r(c.pedalBars, c.totalBars),
+    hemiolaBars: r(c.hemiolaBars || 0, c.totalBars),
     splitBars: r(c.splitBars, c.bars),
     splitBeat3Root: r(c.splitBeat3Root, c.splitBars),
     resolutionHalfStep: r(c.resolutionHalf, c.resolutions),
@@ -370,6 +542,7 @@ export function analyze(songWriters) {
     sameChordRoot: r(c.sameChordRoot, c.sameChordBars),
     ...rhythm(songWriters),
     ...story(songWriters),
+    ...nextGen(songWriters),
     intervalHistogram: Object.fromEntries(
       Object.entries(c.intervalHistogram).map(([k, v]) => [k, r(v, c.intervals)]))
   }

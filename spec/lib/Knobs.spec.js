@@ -1,5 +1,5 @@
 import utils from 'src/lib/utils.js'
-import { knobs, setKnobs, stepDrift, resetDrift, driftSummary } from 'src/lib/Knobs.js'
+import { knobs, setKnobs, stepDrift, resetDrift, driftSummary, setPersona, stepPersona, newPersona, personaSummary, PERSONAS, PERSONA_NEUTRAL } from 'src/lib/Knobs.js'
 
 // 0.7 picks adventure, 0.99 chromatic (the last two knobs)
 const pick = (val) => utils.setRandom(() => val)
@@ -45,4 +45,42 @@ it('takes the knobs from a style, with any knob given directly on top', () => {
   expect(knobs.adventure).toBeGreaterThan(1)
   setKnobs({ style: 'nonsense' })
   expect(knobs.fills).toEqual(1)
+})
+
+describe('persona', () => {
+  afterEach(() => setPersona(null))
+
+  it('leans the knobs toward a bassist, a step each chorus, and never snaps', () => {
+    let state = { vector: { ...PERSONA_NEUTRAL }, target: 'pocket' }
+    const registers = []
+    for (let i = 0; i < 6; i++) {
+      state = stepPersona(state)
+      registers.push(state.vector.register)
+    }
+    registers.forEach((v, i) => { if (i) { expect(v).toBeLessThan(registers[i - 1]) } })
+    expect(registers[0]).toBeGreaterThan(PERSONAS.pocket.register / 2)
+    expect(registers[5]).toBeGreaterThan(PERSONAS.pocket.register)
+    setPersona(state.vector)
+    expect(knobs.pedals).toBeGreaterThan(1)
+    expect(knobs.register).toBeLessThan(0)
+    expect(personaSummary(state)).toMatch(/^deep pocket, \d+%$/)
+    setPersona(null)
+    expect(knobs.pedals).toEqual(1)
+    expect(knobs.register).toEqual(0)
+  })
+
+  it('rides on the style and the dials', () => {
+    setKnobs({ fills: 2 })
+    setPersona({ ...PERSONA_NEUTRAL, fills: 0.5, chromatic: 0.1 })
+    expect(knobs.fills).toBeCloseTo(1)
+    expect(knobs.chromatic).toBeCloseTo(0.1)
+  })
+
+  it('turns toward another bassist on a new tune', () => {
+    utils.seed(4)
+    const state = newPersona()
+    const next = stepPersona(state, true)
+    expect(next.target).not.toEqual(state.target)
+    expect(Object.keys(PERSONAS)).toContain(next.target)
+  })
 })

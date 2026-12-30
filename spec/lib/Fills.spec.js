@@ -34,14 +34,14 @@ it('walks a run into the next beat without starting on the beat\'s own note', ()
 })
 
 it('arpeggiates chord tones a string apart, ending near the next beat', () => {
-  // up through the chord or root-5th-octave; going down would end more than
-  // a 5th from F2
+  // up through the chord; root-5th-octave would end a 5th above F2, too
+  // far to come back from, and going down further still
   const seen = new Set()
   for (let i = 0; i < 20; i++) {
     utils.setRandom(() => i / 20)
     seen.add(fillNotes('arpeggio', m('C2'), m('F2'), 'C7').join())
   }
-  expect([...seen].sort()).toEqual([[m('E2'), m('G2')].join(), [m('G2'), m('C3')].join()].sort())
+  expect([...seen]).toEqual([[m('E2'), m('G2')].join()])
   // and down, toward a lower next beat
   utils.setRandom(() => 0.5)
   expect(fillNotes('arpeggio', m('G2'), m('D2'), 'C7')).toEqual([m('E2'), m('C2')])
@@ -60,6 +60,42 @@ function fakeBar(lastBar) {
     beats: ['C2', 'E2', 'G2', 'Bb2'].map(note => ({ note, fill: null }))
   }
 }
+
+it('steps down the scale into the next beat', () => {
+  utils.setRandom(() => 0.95) // the scale run
+  expect(fillNotes('run', m('G2'), m('C2'), 'C7')).toEqual([m('E2'), m('D2')])
+  // without a chord there is no scale: the chromatic run instead
+  expect(fillNotes('run', m('G2'), m('C2'))).toEqual([m('D2'), m('C#2')])
+})
+
+it('does not ghost the same note on two beats running, or anticipate a scoop', () => {
+  utils.seed(11)
+  let bar = null
+  for (let i = 0; i < 3000; i++) {
+    const next = fakeBar(bar)
+    planFills(next)
+    next.beats.forEach((beat, b) => {
+      const after = next.beats[b + 1]
+      if (!beat.fill || !after || !after.fill) { return }
+      expect(beat.fill.kind === 'repeat' && after.fill.kind === 'repeat').toBe(false)
+      const scoop = after.fill.kind === 'run' && after.fill.notes[0] === after.note
+      expect(beat.fill.kind === 'anticipation' && scoop).toBe(false)
+    })
+    bar = next
+  }
+})
+
+it('leaves reserved beats alone', () => {
+  utils.seed(12)
+  let bar = null
+  for (let i = 0; i < 500; i++) {
+    const next = fakeBar(bar)
+    planFills(next, [0, 3])
+    expect(next.beats[0].fill).toBe(null)
+    expect(next.beats[3].fill).toBe(null)
+    bar = next
+  }
+})
 
 it('stays calm or busy for a while, and fills busy bars far more often', () => {
   utils.seed(5)

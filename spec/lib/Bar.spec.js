@@ -3,6 +3,8 @@ import SongWriter from 'src/lib/SongWriter.js';
 import Section from 'src/lib/Section.js';
 import Line from 'src/lib/Line.js';
 import Bar from 'src/lib/Bar.js';
+import utils from 'src/lib/utils.js'
+afterEach(() => utils.setRandom(null))
 
 it('generates 4 beats', () => {
   let sw = new SongWriter(0, null, 'ABA')
@@ -62,6 +64,7 @@ it('determines current chord', () => {
 })
 
 it('determines notes', () => {
+  utils.seed(1) // a story that doesn't drop back into two
   let sw = new SongWriter(0, null, 'ABA')
   sw.chordProgA = ['Dm7', 'A7', 'CMaj7']
   sw.key = 'C'
@@ -82,6 +85,7 @@ it('determines notes', () => {
 })
 
 it('determines notes while changing chord', () => {
+  utils.seed(1) // a story that doesn't drop back into two
   let sw = new SongWriter(0, null, 'ABA')
   sw.chordProgA = ['Dm7', 'A7', 'CMaj7']
   sw.key = 'C'
@@ -101,6 +105,7 @@ it('determines notes while changing chord', () => {
   bar3.chooseNotes()
 })
 it('plays the head of a new key in two', () => {
+  utils.setRandom(() => 0.99) // plain half notes: no bounce, walk-up or pickup
   let sw = new SongWriter(0, null, 'ABA')
   sw.generate()
   const bar = sw.sections()[0].lines[0].bars[0]
@@ -112,6 +117,7 @@ it('plays the head of a new key in two', () => {
 })
 
 it('puts the second chord of a split bar on beat 3', () => {
+  utils.seed(1)
   let sw = new SongWriter(0, null, 'ABA')
   sw.chorusInKey = 1
   sw.generate()

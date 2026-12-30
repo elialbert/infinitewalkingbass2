@@ -16,15 +16,21 @@
     {#each section.lines as line}
       <div class='line'>
         {#each line.bars as bar}
+          <!-- a bar is four equal columns, one per beat; a chord sits over
+               the beats it covers (two each in a two-chord bar) -->
           <div class='bar-group'>
-            <div class='chord'>{bar.chords.join('  ')}{#if bar.pedal}<span class='feel'> pedal</span>{/if}</div>
+            <div class='chords'>
+              <span class='chord' class:whole={!bar.chord2}>
+                {bar.chord}{#if bar.pedal}<span class='feel'>pedal</span>{/if}
+              </span>
+              {#if bar.chord2}<span class='chord'>{bar.chord2}</span>{/if}
+            </div>
             <div class='bar' class:green={bar.direction == 'up'} class:yellow={bar.direction == 'down'}>
-              {#each bar.beats as beat, i}
+              {#each bar.beats as beat}
                 <span class='beat'>
                   {#each beat.display() as item}
                     <span class:small={item.small} class:red={item.beat !== undefined && item.beat === currentBeatNumber}>{item.text}</span>
                   {/each}
-                  {#if i != bar.beats.length - 1} | {/if}
                 </span>
               {/each}
             </div>
@@ -65,33 +71,60 @@
   }
 
   .line {
-    padding-top: 20px;
-    padding-bottom: 20px;
+    padding-top: 12px;
+    padding-bottom: 12px;
     display: flex;
-    flex-wrap: wrap
+    flex-wrap: wrap;
+    row-gap: 14px;
   }
 
-  .beat {
-    padding-right: 4px;
+  .bar-group {
+    flex: 0 0 25%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 0 6px 0 8px;
+    border-left: 1px solid #bbb;
   }
 
-  .small {
-    font-size: 0.7em;
-    padding-left: 1px;
+  .chords, .bar {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    column-gap: 4px;
+  }
+
+  .chord {
+    grid-column: span 2;
+    font-weight: 600;
+    font-size: 0.9em;
+    color: #333;
+    white-space: nowrap;
+  }
+
+  .chord.whole {
+    grid-column: span 4;
   }
 
   .bar {
     padding-top: 4px;
   }
 
-  .bar-group {
-    flex: 1 1 25%;
+  /* fill notes follow their beat's note, and drop under it if the column is
+     too narrow, so every beat keeps its place under its chord */
+  .beat {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 2px;
+    min-width: 0;
+  }
+
+  .small {
+    font-size: 0.7em;
   }
 
   @media (max-width: 640px) {
     .bar-group {
       flex: 0 0 50%;
-      padding-bottom: 0.5rem;
     }
   }
 

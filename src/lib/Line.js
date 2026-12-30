@@ -1,6 +1,7 @@
 import Bar from './Bar.js'
 import utils from './utils.js'
 import { Note } from 'tonal'
+import { registerShift } from './NoteChooser.js'
 
 // a line is one 4-bar phrase; its bars' directions trace one of these arcs
 const ARCS = [
@@ -19,13 +20,16 @@ const ARC_WEIGHTS = {
 }
 const LOW_START = Note.midi('A1')
 const HIGH_START = Note.midi('B2')
+// A phrase sung high on the neck: the percent chance a hot phrase takes
+// it, how hot it must be, and where it sits (around D3)
+const CRY = { chance: 45, energy: 0.8, register: 50 }
 
 class Line {
   constructor(section, lineIdx) {
     this.section = section
     this.lineIdx = lineIdx
-    // a two-feel head lasts 8 bars, so every chorus ends walking
-    this.twoFeel = !!section.twoFeel && lineIdx < 2
+    // a two-feel head lasts 8 bars at most, so every chorus ends walking
+    this.twoFeel = !!section.twoFeel && lineIdx < (section.twoFeelLines ?? 2)
     this.bars = []
   }
 
@@ -54,7 +58,8 @@ class Line {
   }
 
   generate() {
-    Array(this.section.barsPerLine).fill(1).map((_, barIdx) => {
+    const left = this.section.bars.length - this.lineIdx * this.section.barsPerLine
+    Array(Math.max(0, Math.min(this.section.barsPerLine, left))).fill(1).map((_, barIdx) => {
       // bar we are currently at in the section calculated as
       let sectionBarIdx = (this.lineIdx * this.section.barsPerLine) + (barIdx)
       let curChord = this.currentChord(sectionBarIdx)
@@ -70,11 +75,25 @@ class Line {
   planArc() {
     const first = this.bars[0].lastBar && this.bars[0].lastBar.nextBarFirstNote
     const midi = first ? Note.midi(first) : null
+    // low and high are relative to where the tune sits just now
+    const shift = registerShift(this.bars[0].ctx.register)
     let zone = 'middle'
-    if (midi !== null && midi <= LOW_START) { zone = 'low' }
-    if (midi !== null && midi >= HIGH_START) { zone = 'high' }
+    if (midi !== null && midi <= LOW_START + shift) { zone = 'low' }
+    if (midi !== null && midi >= HIGH_START + shift) { zone = 'high' }
     const arc = utils.chooseWithProbabilities(ARCS, ARC_WEIGHTS[zone])
     this.bars.forEach((bar, i) => { bar.direction = arc[i % arc.length] })
+  }
+
+  // The spice rack's high cry (see Delights.js): decided as the phrase
+  // begins, for all of its bars, which then aim high and play legato.
+  planCry() {
+    const first = this.bars[0]
+    this.bars.forEach(bar => { bar.cry = false })
+    const song = this.section.song
+    if (!song.delights || !first.story || this.twoFeel || first.story.energy < CRY.energy) { return }
+    if (song.delights.offer('cry', first.pos, song.chorusSpan(), CRY.chance)) {
+      this.bars.forEach(bar => { bar.cry = CRY.register })
+    }
   }
 
   gather() {

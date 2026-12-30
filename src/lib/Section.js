@@ -2,14 +2,16 @@ import Line from './Line.js'
 import Forms from './Forms.js'
 
 class Section {
-  // bars: one entry per bar, each [chord] or [chord, chord]
+  // bars: one entry per bar, each [chord] or [chord, chord]. twoFeel: true
+  // for a head in two (its first eight bars), or how many 4-bar lines of it
   constructor(song, part, sectionIdx, bars, twoFeel = false) {
     this.song = song
     this.part = part
     this.sectionIdx = sectionIdx
     // without bars, this is that section of the original ABA form
     this.bars = bars || Forms.build('ABA', song.key, song.chordProgA, song.chordProgB)[part == 'a' ? 0 : 1].bars
-    this.twoFeel = twoFeel
+    this.twoFeelLines = twoFeel === true ? 2 : (twoFeel || 0)
+    this.twoFeel = this.twoFeelLines > 0
     this.barsPerLine = 4
     this.lineCount = Math.ceil(this.bars.length / this.barsPerLine)
     this.lines = []

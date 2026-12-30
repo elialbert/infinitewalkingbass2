@@ -2,7 +2,7 @@
   import * as Tone from 'tone'
   import SongWriter from './../lib/SongWriter.js'
   import { articulate } from './../lib/Articulation.js'
-  import { setKnobs, stepDrift, driftSummary, DEFAULT_STYLE } from './../lib/Knobs.js'
+  import { setKnobs, personaSummary, DEFAULT_STYLE } from './../lib/Knobs.js'
   import { BassRig, DEFAULT_SETTINGS as SOUND_DEFAULTS } from './../audio/BassRig.js'
   import { PRESETS } from './../audio/settings.js'
   import Score from './Score.svelte'
@@ -76,30 +76,22 @@
     if (!first) { knobTimer = setTimeout(regenerateLive, 200) }
   }
 
-  // the old speaker switch is now just the octave dial
-  $: speakerType = settings.octave > 0 ? 'tinny' : 'bass'
-  function setSpeakerType(type) {
-    settings = { ...settings, octave: type === 'tinny' ? 1 : 0 }
-  }
-
   let playing = false
   let started = false
   // why there is no sound, if the engine could not be started
   let loadError = ''
 
+  // which bassist the player is leaning toward, for the dials panel
+  let drift = ''
+
   // the chorus on screen, and the score beat sounding now
   let sw = writeChorus(null)
   let currentBeatNumber = -1
-  // which line knobs have drifted, for the dials panel
-  let drift = ''
-
-  // each chorus after the first drifts the line knobs a little
+  // each chorus leans a little further toward its tune's bassist (the
+  // chorus carries that with it: see SongWriter's persona)
   function writeChorus(prev) {
-    if (prev) {
-      stepDrift()
-      drift = driftSummary()
-    }
     const song = new SongWriter(0, prev)
+    drift = personaSummary(song.persona)
     song.generate()
     song.notes = song.gather()
     return song
@@ -158,12 +150,13 @@
       const events = song.articulated[b]
       const event = events.length === GRID ? events[i] : (i === 0 ? events[0] : null)
       if (!event) { return }
-      rig.play(event, time, Tone.Time(SLOT).toSeconds())
-      // update the score when the note sounds, not when it is scheduled
+      const sounds = rig.play(event, time, Tone.Time(SLOT).toSeconds())
+      // update the score when the note sounds (where its own timing puts
+      // it), not when it is scheduled
       draw.schedule(() => {
         sw = song
         currentBeatNumber = event.beat
-      }, time)
+      }, sounds)
     }, slots, SLOT)
     sequence.loop = false
     sequence.start(`${start}i`)
@@ -224,17 +217,6 @@
 
 <div class="controls">
   <button type="button" class="play-btn" on:click={togglePlay}>{playing ? 'Pause' : 'Play'}</button>
-  <fieldset class="speaker-type">
-    <legend>Speaker type:</legend>
-    <label>
-      <input type="radio" name="speaker" checked={speakerType === 'bass'} on:change={() => setSpeakerType('bass')}>
-      I have bass
-    </label>
-    <label>
-      <input type="radio" name="speaker" checked={speakerType === 'tinny'} on:change={() => setSpeakerType('tinny')}>
-      Tinny
-    </label>
-  </fieldset>
   <button type="button" class="play-btn"
     aria-expanded={dialsOpen} on:click={() => dialsOpen = !dialsOpen}>
     Sound {dialsOpen ? '▴' : '▾'}
@@ -278,24 +260,5 @@
   .load-error {
     color: #a33;
     font-size: 0.9em;
-  }
-  .speaker-type {
-    border: 1px solid #555;
-    border-radius: 4px;
-    padding: 0.25rem 0.5rem;
-    margin: 0;
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-  }
-  .speaker-type legend {
-    font-size: 0.85em;
-    padding: 0 0.25rem;
-  }
-  .speaker-type label {
-    display: inline;
-    cursor: pointer;
-    font-size: 0.9em;
-    margin: 0;
   }
 </style>

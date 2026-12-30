@@ -15,6 +15,12 @@ import utils from './utils.js'
 // skip (the beat, a gap, then the swung "and") the beat note is usually
 // stopped short so the gap is heard as space, and inside a triplet the
 // notes are a little detached; only the last fill note runs into the beat.
+//
+// A few notes say how they want to be played (see Beat.js): a note `tied`
+// over the barline rings through the beat it is held across, a stop-time
+// hit rings for `ring` beats and is then stopped, a `breath` clips the note
+// before a leap into a new section, `crisp` detaches it, and `smooth` (a
+// phrase sung high, a swung run) is as legato as it gets.
 export const DEFAULTS = {
   legato: 0.92,      // share of the gap a normal note fills
   shortChance: 0,    // percent of walking notes that may be played short (off: they sounded choppy)
@@ -25,6 +31,12 @@ export const DEFAULTS = {
   popLength: 0.15,   // that note's length, in beats
   tripletLegato: 0.6 // share of the gap a note inside a triplet fills
 }
+// the lengths behind those marks, in beats or as a share of the gap
+const MARKS = { breath: 0.72, crisp: 0.8, smooth: 0.96, tiedMax: 2 }
+// Timing breathes rather than rattles: each note's lateness is mostly the
+// last note's (DRIFT.keep) plus a little that is new, so the time wanders
+// smoothly, with a small jitter of its own on top (see noteEvent.js).
+const DRIFT = { keep: 0.85, fresh: 0.5 }
 
 // durations the generator writes for ghosted fills and two-feel pickups
 const GHOST_DURATIONS = ['32n', '16t']
@@ -35,9 +47,13 @@ const GHOST_DURATIONS = ['32n', '16t']
 // `gap`, the beats until the next note starts.
 // `next` is the first beat of whatever plays afterwards, if known.
 //
-// Each note draws its random number once and keeps it (`roll`, written onto
-// the input event), so articulating again with new settings moves a dial
-// smoothly: raising shortChance only adds short notes, never reshuffles.
+// Each note draws its random numbers once and keeps them (`roll`, and for
+// the timing `drift` and `jitter`, written onto the input event), so
+// articulating again with new settings moves a dial smoothly: raising
+// shortChance only adds short notes, never reshuffles, and a bar already
+// played keeps its timing when the bars after it are rewritten. Each
+// output event also carries `follow`, the event after it, so its length
+// can be cut to where that one really starts.
 export function articulate(beats, settings = {}, next = null) {
   const s = { ...DEFAULTS, ...settings }
   const onsets = []
@@ -48,8 +64,15 @@ export function articulate(beats, settings = {}, next = null) {
   })
   const following = next && next.find(e => e)
   const out = beats.map(events => events.map(() => null))
+  let drift = 0
   onsets.forEach(onset => {
-    if (onset.event.roll === undefined) { onset.event.roll = utils.random() }
+    const e = onset.event
+    if (e.roll === undefined) { e.roll = utils.random() }
+    if (e.drift === undefined) {
+      e.drift = Math.max(-1, Math.min(1, DRIFT.keep * drift + DRIFT.fresh * (utils.random() * 2 - 1)))
+      e.jitter = utils.random() * 2 - 1
+    }
+    drift = e.drift
   })
   const byStart = new Map(onsets.map(onset => [onset.start, onset]))
   onsets.forEach((onset, k) => {
@@ -62,7 +85,10 @@ export function articulate(beats, settings = {}, next = null) {
     const canClip = neighbors.every(n => !n || onset.event.roll < n.event.roll)
     // a note followed by another in the same beat is inside a fill
     const inFill = after && after.b === onset.b
-    out[onset.b][onset.i] = { ...onset.event, gap, ...noteLength(onset.event, gap, nextNote, s, canClip, inFill) }
+    out[onset.b][onset.i] = {
+      ...onset.event, gap, follow: after ? after.event : null,
+      ...noteLength(onset.event, gap, nextNote, s, canClip, inFill)
+    }
   })
   return out
 }
@@ -77,6 +103,13 @@ const SHORT_BEFORE = { leap: 1.8, step: 0.7 }
 function noteLength(event, gap, nextNote, s, canClip, inFill) {
   if (GHOST_DURATIONS.includes(event.duration)) {
     return { length: Math.min(gap * s.legato, s.ghostLength), mute: true }
+  }
+  // a hit left ringing into the silence after it, then stopped
+  if (event.ring) { return { length: Math.min(event.ring, gap * s.legato), mute: true } }
+  // held over the barline (or over beat 3): it rings, whatever else applies
+  if (event.tied) { return { length: Math.min(gap * s.legato, MARKS.tiedMax), mute: false } }
+  if (event.smooth && (inFill ? gap > 0.5 : gap < 2)) {
+    return { length: gap * Math.max(s.legato, MARKS.smooth), mute: false }
   }
   if (inFill) {
     // the beat note of a skip: popped, leaving space before the "and"
@@ -103,6 +136,8 @@ function noteLength(event, gap, nextNote, s, canClip, inFill) {
   if (nextNote === event.note) {
     return { length: gap * Math.min(s.legato, 0.8), mute: true }
   }
+  if (event.breath && gap <= 1) { return { length: gap * MARKS.breath, mute: true } }
+  if (event.crisp && gap <= 1) { return { length: gap * Math.min(s.legato, MARKS.crisp), mute: false } }
   return { length: gap * s.legato, mute: false }
 }
 

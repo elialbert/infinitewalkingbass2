@@ -1,4 +1,4 @@
-import { toNote } from '../../src/audio/noteEvent.js'
+import { toNote, swingRatio } from '../../src/audio/noteEvent.js'
 import { DEFAULT_SETTINGS, PRESETS, VOICE_KEYS, applyPreset, engineValues } from '../../src/audio/settings.js'
 
 const settings = { ...DEFAULT_SETTINGS, laidBack: 10, humanize: 0 }
@@ -68,5 +68,56 @@ describe('applyPreset', () => {
     Object.values(PRESETS).forEach(p => {
       Object.keys(p.values).forEach(k => expect(VOICE_KEYS).toContain(k))
     })
+  })
+})
+
+describe('the pocket', () => {
+  const flat = { ...DEFAULT_SETTINGS, laidBack: 0, humanize: 0 }
+  const skip = { note: 'C2', velocity: 0.6, length: 0.3, role: 'skip' }
+
+  it('swings deeper at a slow tempo and straighter at a fast one', () => {
+    expect(swingRatio(80)).toBeCloseTo(0.70)
+    expect(swingRatio(134)).toBeCloseTo(2 / 3)
+    expect(swingRatio(240)).toBeCloseTo(0.60)
+    expect(swingRatio(117)).toBeGreaterThan(swingRatio(134))
+    expect(swingRatio(167)).toBeLessThan(swingRatio(134))
+    // the swung "and" moves; at the tuned tempo it stays on the triplet
+    expect(toNote(skip, flat, 60 / 80, mid).delay).toBeCloseTo((0.70 - 2 / 3) * 60 / 80)
+    expect(toNote(skip, flat, 60 / 134, mid).delay).toBeCloseTo(0)
+    expect(toNote(skip, flat, 60 / 220, mid).delay).toBeLessThan(0)
+  })
+
+  it('sits beat 1 back, pulls 2 and 4 forward, and lays half notes back further', () => {
+    const at = (tags) => toNote({ note: 'C2', velocity: 0.8, length: 0.9, energy: 0.5, ...tags }, flat, 0.5, mid).delay
+    expect(at({ at: 0 })).toBeGreaterThan(at({ at: 2 }))
+    expect(at({ at: 1 })).toBeLessThan(at({ at: 2 }))
+    expect(at({ at: 3 })).toEqual(at({ at: 1 }))
+    expect(at({ at: 0, two: true })).toBeGreaterThan(at({ at: 0 }))
+    expect(at({ at: 2, energy: 1 })).toBeLessThan(at({ at: 2 }))
+    expect(at({ at: 2, layback: 2 }) - at({ at: 2 })).toBeCloseTo(0.002)
+    // nothing moves more than a few ms
+    ;[0, 1, 2, 3].forEach(k => expect(Math.abs(at({ at: k, energy: 1, two: true }))).toBeLessThan(0.012))
+  })
+
+  it('uses the draws an event carries, so the page and a render agree', () => {
+    const loose = { ...flat, humanize: 10 }
+    const event = { note: 'C2', velocity: 0.8, length: 0.9, drift: 0.5, jitter: -1 }
+    const once = toNote(event, loose, 0.5, () => 0.9).delay
+    expect(toNote(event, loose, 0.5, () => 0.1).delay).toEqual(once)
+    expect(once).toBeCloseTo((0.6 * 0.5 - 0.4) * 0.01)
+  })
+
+  it('stops a note where the next one really starts', () => {
+    const loose = { ...flat, humanize: 10 }
+    const next = (drift) => ({ note: 'D2', velocity: 0.8, drift, jitter: drift })
+    const event = (follow) => ({ note: 'C2', velocity: 0.8, length: 1, gap: 1, drift: 0, jitter: 0, follow })
+    const early = toNote(event(next(-1)), loose, 0.5, mid).seconds
+    const late = toNote(event(next(1)), loose, 0.5, mid).seconds
+    expect(early).toBeCloseTo(0.5 - 0.010 - 0.008)
+    expect(late).toBeCloseTo(0.5)
+    // a note before a tightened swung "and" ends before it
+    const beforeSkip = { note: 'C2', velocity: 0.8, length: 2 / 3, gap: 2 / 3, drift: 0, jitter: 0, follow: { ...skip, drift: 0, jitter: 0 } }
+    const fast = 60 / 220
+    expect(toNote(beforeSkip, flat, fast, mid).seconds).toBeLessThan((2 / 3) * fast + toNote(beforeSkip.follow, flat, fast, mid).delay)
   })
 })

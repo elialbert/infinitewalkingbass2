@@ -86,11 +86,13 @@ export class BassRig {
     this.send()
   }
 
-  // play one articulated event at audio time `time`
+  // play one articulated event at audio time `time`; returns the time it
+  // will really sound, so the score can light up with it
   play(event, time, beatSeconds) {
-    if (!this.node) { return }
     const { delay, ...note } = toNote(event, this.settings, beatSeconds)
-    this.node.port.postMessage({ t: 'note', time: Math.max(time + delay, Tone.now()), ...note })
+    const at = Math.max(time + delay, Tone.now())
+    if (this.node) { this.node.port.postMessage({ t: 'note', time: at, ...note }) }
+    return at
   }
 
   // a hand on the strings

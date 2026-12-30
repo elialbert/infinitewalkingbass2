@@ -44,23 +44,44 @@ const engine = new OfflineEngine(sampleRate, seed)
 engine.setParams(engineValues(settings))
 const beatSeconds = 60 / settings.tempo
 let beat = 0
-let notes = 0
+const queue = []
 songs.forEach(song => {
   const beats = song.flatten(song.notes)
   articulate(beats, settings).forEach((events, b) => {
     events.forEach((event, i) => {
       if (!event) { return }
       const note = toNote(event, settings, beatSeconds, random)
-      const time = 0.1 + (beat + b + i / events.length) * beatSeconds + note.delay
-      engine.note(time, note.midi, note.velocity, note.seconds, note.mute)
-      notes++
+      queue.push({ ...note, time: 0.1 + (beat + b + i / events.length) * beatSeconds + note.delay })
     })
   })
   beat += beats.length
 })
 utils.seed(null)
+queue.sort((a, b) => a.time - b.time)
 
-const [left, right] = engine.render(0.1 + beat * beatSeconds + 2.5)
+// The engine holds only so many notes waiting to start (256), so it is fed
+// a little at a time, as the page feeds it: the notes of the next stretch,
+// then that stretch is rendered, on one continuous clock.
+const CHUNK = 2
+const total = 0.1 + beat * beatSeconds + 2.5
+const parts = []
+let notes = 0
+for (let t = 0; t < total; t += CHUNK) {
+  const until = engine.frame / sampleRate + CHUNK
+  while (notes < queue.length && queue[notes].time < until) {
+    const n = queue[notes++]
+    engine.note(n.time, n.midi, n.velocity, n.seconds, n.mute)
+  }
+  parts.push(engine.render(Math.min(CHUNK, total - t)))
+}
+const join = (k) => {
+  const out = new Float32Array(parts.reduce((sum, p) => sum + p[k].length, 0))
+  let at = 0
+  parts.forEach(p => { out.set(p[k], at); at += p[k].length })
+  return out
+}
+const [left, right] = [join(0), join(1)]
+if (notes < queue.length) { console.error(`${queue.length - notes} notes were never played`); process.exitCode = 1 }
 let peak = 0
 let square = 0
 for (let i = 0; i < left.length; i++) {

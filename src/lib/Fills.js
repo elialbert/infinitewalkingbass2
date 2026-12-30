@@ -12,7 +12,8 @@
 import { Chord, Note } from 'tonal'
 import utils from './utils.js'
 import musicUtils from './musicUtils.js'
-import { scaled } from './Knobs.js'
+import { knobs, scaled } from './Knobs.js'
+import { insideChromas } from './WalkScorer.js'
 
 // The line is calm or busy for a few bars at a time: the percent of bars
 // with a fill in each mood, and the percent chance of staying in it.
@@ -34,6 +35,29 @@ export const KINDS = {
                     // about half don't fit (the beat isn't a chord tone)
   octave: 5         // the octave, ghosted
 }
+
+// The story leans on all of this (see Story.js): a hot chorus gets into the
+// busy mood more easily, stays there longer and plays more triplets and
+// more than one fill a bar; a calm one the other way. ENERGY holds how far
+// each moves from a calm tune (energy 0) to a shouting one (1), around the
+// tuned values at 0.5.
+const ENERGY = { fill: 0.5, calmStay: -10, busyStay: 8, triplets: 0.4 }
+// the spice rack and the pedals add fills of their own, so the plain rate
+// sits a little under the tuned one
+const ENERGY_BASE = 0.9
+const COUNTS_CALM = [80, 18, 2]
+const COUNTS_HOT = [55, 35, 10]
+// bars that lead across a boundary fill beat 4 more, and two-chord bars
+// keep beat 1 clear
+const LAUNCH_ROLES = ['turnaround', 'blues_pivot', 'modulate']
+const LAUNCH_BEAT4 = 1.25
+const SPLIT_BEAT1 = 0.6
+// chance a bar answering the one before it in a harmonic sequence takes
+// that bar's fills too
+const SEQUENCE_FILLS = 35
+const TRIPLETS = ['run', 'arpeggio']
+// fills that lead into the next beat (the others are ghosted)
+export const LEADS = ['anticipation', 'approach', 'run', 'arpeggio', 'tie', 'walkin']
 
 // octave skips above this go down, and below it go up
 const OCTAVE_UP_BELOW = Note.midi('A2')
@@ -62,8 +86,9 @@ function toneFrom(from, dir, tones) {
 
 // An arpeggio from the beat's note, which must be a chord tone: up or down
 // through the next two chord tones, or root-5th-octave from the root. The
-// last note should sit within a 5th of the next beat so the line carries
-// on from it; the closer, the likelier.
+// last note should sit within a 4th of the next beat so the line carries
+// on from it (never a leap up and a tritone back down); the closer, the
+// likelier.
 function arpeggio(main, next, chord) {
   const c = Chord.get(chord || '')
   const tones = new Set(c.notes.map(Note.chroma))
@@ -78,9 +103,21 @@ function arpeggio(main, next, chord) {
     }
   }
   const fitting = shapes.filter(notes => notes.every(inRange) &&
-    notes[1] !== next && Math.abs(notes[1] - next) <= 7)
+    notes[1] !== next && Math.abs(notes[1] - next) <= 5)
   if (!fitting.length) { return null }
-  return pickWeighted(fitting, fitting.map(notes => 8 - Math.abs(notes[1] - next)))
+  return pickWeighted(fitting, fitting.map(notes => (6 - Math.abs(notes[1] - next)) ** 2))
+}
+
+// two notes of the chord's scale stepping into `next` from the side the
+// line comes from, or null if they don't lie between the two beats
+function scaleRun(main, next, dir, chord) {
+  if (!chord) { return null }
+  const inside = insideChromas(chord)
+  const stepBefore = (from) => [1, 2].map(d => from - d * dir).find(m => inside.has(((m % 12) + 12) % 12))
+  const near = stepBefore(next)
+  const far = near === undefined ? undefined : stepBefore(near)
+  if (far === undefined || (far - main) * dir <= 0) { return null }
+  return [far, near]
 }
 
 // the fill notes (midi) after `main` leading to `next`, or null if this
@@ -107,9 +144,10 @@ export function fillNotes(kind, main, next, chord) {
       const shapes = {
         chromatic: [next - 2 * dir, next - dir], // two half steps in
         enclosure: [next + dir, next - dir],     // above, below, then home
-        scoop: [main, next - dir]                // the note again, then a half step in
+        scoop: [main, next - dir],               // the note again, then a half step in
+        scale: scaleRun(main, next, dir, chord)  // two scale steps in
       }
-      let notes = shapes[pickWeighted(['chromatic', 'enclosure', 'scoop'], [50, 30, 20])]
+      let notes = shapes[pickWeighted(['chromatic', 'enclosure', 'scoop', 'scale'], [42, 26, 17, 15])] || shapes.chromatic
       // a whole step apart, the chromatic run would start on the beat's own note
       if (notes[0] === main && notes !== shapes.scoop) { notes = shapes.enclosure }
       if (Math.abs(notes[0] - main) > 7) { return null }
@@ -121,50 +159,93 @@ export function fillNotes(kind, main, next, chord) {
   return null
 }
 
+// would this fill sit badly beside one already placed? The same ghosted
+// repeat on two beats running, or the next beat's note played early and
+// then again as the start of a scoop.
+function clashes(bar, beatIdx, kind, notes, main) {
+  const fillAt = (i) => {
+    if (i < 0) { return bar.lastBar && bar.lastBar.lastFill ? bar.lastBar.lastFill : null }
+    return bar.beats[i] ? bar.beats[i].fill : null
+  }
+  const before = fillAt(beatIdx - 1)
+  const after = fillAt(beatIdx + 1)
+  if (kind === 'repeat' && ((before && before.kind === 'repeat') || (after && after.kind === 'repeat'))) { return true }
+  const scoop = (k, n, own) => k === 'run' && n[0] === own
+  if (before && before.kind === 'anticipation' && scoop(kind, notes, main)) { return true }
+  if (kind === 'anticipation' && after && after.kind === 'run' && after.midis && after.midis[0] === notes[0]) { return true }
+  return false
+}
+
 // Decide the fills for a walking bar whose beats (and the next bar's first
 // note) are chosen. Sets bar.mood, and beat.fill = { kind, notes } on the
-// beats that get one; the notes are spelled note names.
-export function planFills(bar) {
+// beats that get one; the notes are spelled note names. Beats in `reserved`
+// (already spoken for: a rest, a tie, a figure of their own) get none.
+export function planFills(bar, reserved = []) {
+  const ctx = bar.ctx || {}
+  const energy = ctx.energy === undefined ? 0.5 : ctx.energy
+  const lean = energy - 0.5
   const before = bar.lastBar && bar.lastBar.mood
   let mood = before || 'calm'
-  if (before && utils.random() * 100 >= MOODS[mood].stay) {
+  const stay = MOODS[mood].stay + lean * (mood === 'calm' ? ENERGY.calmStay : ENERGY.busyStay)
+  if (before && utils.random() * 100 >= stay) {
     mood = mood === 'calm' ? 'busy' : 'calm'
   }
   bar.mood = mood
-  const chance = scaled(MOODS[mood].fill, 'fills')
-  if (utils.random() * 100 >= chance) { return }
+  const open = [0, 1, 2, 3].filter(b => !reserved.includes(b))
 
-  const count = pickWeighted(...COUNTS)
-  const open = [0, 1, 2, 3]
-  for (let n = 0; n < count; n++) {
-    const beatIdx = pickWeighted(open, open.map(b => BEAT_WEIGHTS[b]))
-    open.splice(open.indexOf(beatIdx), 1)
+  const place = (beatIdx, wanted) => {
     const beat = bar.beats[beatIdx]
     const main = Note.midi(beat.note)
     const nextNote = beatIdx < 3 ? bar.beats[beatIdx + 1].note : bar.nextBarFirstNote
     const next = Note.midi(nextNote)
-    if (main === null || next === null) { continue }
+    if (main === null || next === null) { return }
     const kinds = Object.keys(KINDS)
     const under = bar.chordAt(beatIdx)
+    const weight = (k) => KINDS[k] *
+      (TRIPLETS.includes(k) ? (1 + lean * ENERGY.triplets) * (knobs.triplets || 1) : 1) *
+      (k === 'anticipation' ? (knobs.syncopation || 1) : 1)
     // a kind that doesn't fit gives way to the next one that does, ending
     // with the repeat, which always fits; an arpeggio tries a run first,
-    // to keep the triplet
-    let kind = pickWeighted(kinds, kinds.map(k => KINDS[k]))
-    const fallbacks = [...(kind === 'arpeggio' ? ['run'] : []), 'anticipation', 'approach', 'repeat']
-    let notes = fillNotes(kind, main, next, under)
-    for (const k of fallbacks) {
-      if (notes) { break }
-      kind = k
-      notes = fillNotes(kind, main, next, under)
+    // to keep the triplet. A fill that would clash with its neighbour
+    // gives way too, and if nothing is left the beat stays plain.
+    const first = wanted || pickWeighted(kinds, kinds.map(weight))
+    const order = [first, ...(first === 'arpeggio' ? ['run'] : []), 'anticipation', 'approach', 'repeat']
+    for (const kind of order) {
+      const notes = fillNotes(kind, main, next, under)
+      if (!notes || clashes(bar, beatIdx, kind, notes, main)) { continue }
+      // an arpeggio is spelled in the chord it outlines; other fills lean on
+      // where they are going
+      const chord = beatIdx === 3 && kind !== 'arpeggio' ? bar.nextChord : under
+      beat.fill = {
+        kind,
+        midis: notes,
+        notes: notes.map(m => musicUtils.spell(Note.fromMidi(m), bar.key, chord))
+      }
+      return
     }
-    // an arpeggio is spelled in the chord it outlines; other fills lean on
-    // where they are going
-    const chord = beatIdx === 3 && kind !== 'arpeggio' ? bar.nextChord : under
-    beat.fill = {
-      kind,
-      notes: notes.map(m => musicUtils.spell(Note.fromMidi(m), bar.key, chord))
-    }
+  }
+
+  // answering a bar in a harmonic sequence: its fills come along, sometimes
+  const source = bar.sequenceFrom
+  const echoed = source && source.beats ? source.beats.map((b, i) => b.fill && open.includes(i) ? [i, b.fill.kind] : null).filter(Boolean) : []
+  if (echoed.length && utils.random() * 100 < SEQUENCE_FILLS) {
+    echoed.forEach(([beatIdx, kind]) => place(beatIdx, KINDS[kind] ? kind : undefined))
+    return
+  }
+
+  const chance = scaled(MOODS[mood].fill * (ENERGY_BASE + lean * ENERGY.fill), 'fills')
+  if (utils.random() * 100 >= chance) { return }
+
+  const counts = energy < 0.4 ? COUNTS_CALM : energy > 0.75 ? COUNTS_HOT : COUNTS[1]
+  const count = pickWeighted(COUNTS[0], counts)
+  const beatWeight = (b) => BEAT_WEIGHTS[b] *
+    (b === 3 && LAUNCH_ROLES.includes(ctx.role) ? LAUNCH_BEAT4 : 1) *
+    (b === 0 && bar.chord2 ? SPLIT_BEAT1 : 1)
+  for (let n = 0; n < count && open.length; n++) {
+    const beatIdx = pickWeighted(open, open.map(beatWeight))
+    open.splice(open.indexOf(beatIdx), 1)
+    place(beatIdx)
   }
 }
 
-export default { planFills, fillNotes, MOODS, KINDS }
+export default { planFills, fillNotes, MOODS, KINDS, LEADS }

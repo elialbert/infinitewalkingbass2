@@ -6,7 +6,7 @@
   export let settings
   export let rig
   export let defaults
-  // line knobs nudged past the style as the choruses go by
+  // the bassist the player is leaning toward as the tunes go by
   export let drift = ''
 
   const pct = v => `${Math.round(v)}%`
@@ -270,7 +270,7 @@
       </fieldset>
     {/each}
   </div>
-  {#if drift}<p class="note">line drifting past the style: {drift}</p>{/if}
+  {#if drift}<p class="note">the player is leaning toward: {drift}</p>{/if}
   <p class="tip">
     Double-click a slider to reset it. Settings are remembered in this browser.
     <button type="button" class="btn reset" on:click={copySettings}>copy settings</button>

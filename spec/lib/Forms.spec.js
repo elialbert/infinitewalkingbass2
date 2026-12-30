@@ -49,3 +49,49 @@ it('only picks forms it knows', () => {
     expect(Object.keys(FORMS)).toContain(Forms.chooseForm())
   }
 })
+
+it('builds the newer forms, and can reach every form', () => {
+  utils.setRandom(() => 0.99)
+  const [bird] = Forms.build('bird blues', 'F')
+  expect(bird.bars.length).toEqual(12)
+  expect(bird.bars[1]).toEqual(['Em7b5', 'A7'])
+  expect(barCount(Forms.build('minor standard', 'G'))).toEqual(32)
+  const modal = Forms.build('modal', 'D')
+  expect(barCount(modal)).toEqual(32)
+  expect(modal.map(s => s.part)).toEqual(['a', 'a', 'b', 'a'])
+  expect(modal[2].bars[0]).toEqual(['Ebm7'])
+  utils.setRandom(null)
+  utils.seed(3)
+  const seen = new Set(Array.from({ length: 400 }, () => Forms.chooseForm()))
+  utils.seed(null)
+  expect(seen.size).toEqual(Object.keys(FORMS).length)
+})
+
+it('leaves the chart alone when asked, and its first chord always', () => {
+  utils.setRandom(() => 0) // every substitution fires
+  const plain = Forms.build('minor standard', 'C', null, null, false)
+  expect(plain[0].bars[0]).toEqual(['Dm7'])
+  expect(plain[0].bars[1]).toEqual(['G7'])
+  const dressed = Forms.build('minor standard', 'C', null, null, { chance: 1.5, advanced: true })
+  expect(dressed[0].bars[0][0]).toEqual('Dm7')
+  expect(Forms.substitute([['Dm7'], ['G7'], ['CMaj7']], 'C', 1, { keepFirst: true })[0]).toEqual(['Dm7'])
+})
+
+it('adds a passing diminished and the backdoor on later choruses', () => {
+  // no tritone sub, no side-slip; then every later move fires
+  const fire = (skip) => { let n = 0; utils.setRandom(() => n++ < skip ? 0.99 : 0) }
+  fire(0) // two-chord bars with no resolving dominant: nothing drawn before
+  const rhythm = Forms.substitute([['CMaj7', 'Am7'], ['Dm7', 'G7']], 'C', 1, { advanced: true })
+  expect(rhythm[0]).toEqual(['CMaj7', 'C#o7'])
+  fire(2)
+  const backdoor = Forms.substitute([['Dm7'], ['G7'], ['CMaj7']], 'C', 1, { advanced: true })
+  expect(backdoor.slice(0, 2)).toEqual([['Fm7'], ['Bb7']])
+  fire(2)
+  expect(Forms.substitute([['Dm7'], ['G7'], ['CMaj7']], 'C', 1)).toEqual([['Dm7'], ['G7'], ['CMaj7']])
+})
+
+it('borrows a turnaround that still leads home', () => {
+  utils.setRandom(() => 0)
+  expect(Forms.turnaround('C', false)).toEqual([['CMaj7', 'EbMaj7'], ['AbMaj7', 'DbMaj7']])
+  expect(Forms.turnaround('F', true)).toEqual([['F7', 'Ab7'], ['Db7', 'Gb7']])
+})

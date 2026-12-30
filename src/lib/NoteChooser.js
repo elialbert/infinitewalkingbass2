@@ -6,11 +6,23 @@ import WalkScorer from './WalkScorer.js'
 // bar-start notes below/above these turn the line around
 const TURN_UP_BELOW = Note.midi('A1')
 const TURN_DOWN_ABOVE = Note.midi('C3')
+// Those bounds suit a line centered here. When the tune asks for another
+// register (see Story.js) they move with it, within limits, and a bar that
+// starts well away from the register is likely to head back toward it.
+export const HOME_REGISTER = Note.midi('F2')
+const REGISTER_SHIFT = { down: -4, up: 5 }
+const PULL = { beyond: 6, chance: 0.5 }
+
+// how far the turning points move for a register (midi, or none)
+export function registerShift(register) {
+  if (typeof register !== 'number') { return 0 }
+  return Math.round(Math.max(REGISTER_SHIFT.down, Math.min(REGISTER_SHIFT.up, register - HOME_REGISTER)))
+}
 // beat 1 when the chord carries on: root, 5th, 3rd or a scale note
 // (FiloBass lands 35 / 38 / 6 / 21%; the root is set lower here because
 // remembered landings favor it), and the percent chance a root comes back
 // on the same note rather than an octave away (about 60% there)
-const SAME_CHORD_TARGETS = [28, 47, 6, 19]
+const SAME_CHORD_TARGETS = [34, 42, 6, 18]
 const SAME_ROOT_SAME_NOTE = 60
 
 class NoteChooser {
@@ -65,11 +77,17 @@ class NoteChooser {
     const newNotes = Chord.get(this.nextChord).notes
     let nextBarFirstNote
 
+    // this.register: where the bar being led into wants the line (midi)
     const firstMidi = Note.midi(this.chosenFirstNote)
-    if (firstMidi <= TURN_UP_BELOW) {
+    const shift = registerShift(this.register)
+    if (typeof this.register === 'number' && Math.abs(firstMidi - this.register) > PULL.beyond &&
+        utils.random() < PULL.chance) {
+      this.direction = firstMidi > this.register ? 'down' : 'up'
+    }
+    if (firstMidi <= TURN_UP_BELOW + shift) {
       this.direction = 'up'
     }
-    if (firstMidi >= TURN_DOWN_ABOVE) {
+    if (firstMidi >= TURN_DOWN_ABOVE + shift) {
       this.direction = 'down'
     }
 
@@ -105,20 +123,24 @@ class NoteChooser {
     return nextBarFirstNote
   }
 
-  // beats 2, 3 and 4, chosen together toward the next bar's beat 1
+  // beats 2, 3 and 4, chosen together toward the next bar's beat 1 (picked
+  // here unless it already was)
   chooseBeats(recentShapes, context) {
-    const target = this.runNextBarFirstNote()
-    this.pick = new WalkScorer(...(this.barChords || [this.chord])).choose(
+    const target = this.nextBarFirstNote || this.runNextBarFirstNote()
+    const chords = this.barChords || [this.chord]
+    this.pick = new WalkScorer(chords[0], chords[1], { key: this.key, nextChord: this.nextChord }).choose(
       Note.midi(this.chosenFirstNote), Note.midi(target), recentShapes, context)
     if (this.pick) {
       return this.pick.notes.map(m => Note.fromMidi(m))
     }
-    // no candidate fits (not seen in testing): 5th, 3rd, half step below the target
-    return [
-      musicUtils.nearest(this.notes[2], this.chosenFirstNote),
-      musicUtils.nearest(this.notes[1], this.chosenFirstNote),
-      musicUtils.foldIntoRange(Note.transpose(target, '-2m'))
-    ]
+    // no candidate fits (not seen in testing): the 3rd, then the root (or
+    // 5th) of the chord on beat 3, then a half step from the target
+    const late = Chord.get(chords[chords.length - 1]).notes
+    const beat2 = musicUtils.foldIntoRange(musicUtils.nearest(this.notes[1], this.chosenFirstNote))
+    let beat3 = musicUtils.foldIntoRange(musicUtils.nearest(late[0], beat2))
+    if (Note.midi(beat3) === Note.midi(beat2)) { beat3 = musicUtils.foldIntoRange(musicUtils.nearest(late[2], beat2)) }
+    const below = Note.transpose(target, '-2m')
+    return [beat2, beat3, musicUtils.inRange(below) ? below : Note.transpose(target, '2m')]
   }
 }
 

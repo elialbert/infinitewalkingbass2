@@ -125,3 +125,44 @@ it('gives every note of a real chorus a length that ends before the next note', 
   }))
   expect(notes).toBeGreaterThan(beats.length * 0.6)
 })
+
+it('lets a tied note ring through the beat it is held over, whatever the dials say', () => {
+  const tied = [[{ note: 'C2', velocity: 0.8, duration: '8t', roll: 0 }, null, { note: 'F2', velocity: 0.8, duration: '8t', tied: true, roll: 0 }], [null], q('G2')]
+  const out = articulate(tied, { shortChance: 100, popChance: 100 })
+  expect(out[0][2].gap).toBeCloseTo(4 / 3)
+  expect(out[0][2].length).toBeCloseTo((4 / 3) * DEFAULTS.legato)
+  expect(out[0][2].mute).toBe(false)
+  expect(out[1]).toEqual([null])
+})
+
+it('rings a stop-time hit into the silence, then stops it', () => {
+  utils.setRandom(() => 0.99)
+  const out = articulate([[{ note: 'C2', velocity: 0.94, duration: '8n', ring: 1.4 }], [null], [null], q('B1')])
+  expect(out[0][0]).toMatchObject({ length: 1.4, mute: true })
+})
+
+it('breathes before an arrival, plays crisp or smooth when asked', () => {
+  utils.setRandom(() => 0.99)
+  const marked = (mark) => articulate([[{ note: 'C2', velocity: 0.8, duration: '8n', [mark]: true }], q('G2')])[0][0]
+  expect(marked('breath')).toMatchObject({ mute: true })
+  expect(marked('breath').length).toBeLessThan(DEFAULTS.legato)
+  expect(marked('crisp').length).toBeLessThan(DEFAULTS.legato)
+  expect(marked('smooth').length).toBeGreaterThan(DEFAULTS.legato)
+})
+
+it('draws each note\'s timing once, wandering smoothly, and tells it what follows', () => {
+  utils.seed(5)
+  const beats = Array.from({ length: 400 }, (_, i) => q(['C2', 'D2', 'E2', 'F2'][i % 4]))
+  const out = articulate(beats)
+  const drift = out.map(([e]) => e.drift)
+  drift.forEach(d => { expect(d).toBeGreaterThanOrEqual(-1); expect(d).toBeLessThanOrEqual(1) })
+  // neighbours are closer than notes far apart: it drifts rather than rattles
+  const apart = (lag) => drift.slice(lag).reduce((sum, d, i) => sum + Math.abs(d - drift[i]), 0) / (drift.length - lag)
+  expect(apart(1)).toBeLessThan(apart(16) * 0.7)
+  expect(out[0][0].follow).toBe(beats[1][0])
+  expect(out[399][0].follow).toBe(null)
+  // rewriting later bars leaves the timing of the ones already played
+  const again = articulate([...beats.slice(0, 8), ...Array.from({ length: 8 }, () => q('G2'))])
+  expect(again.slice(0, 8).map(([e]) => e.drift)).toEqual(drift.slice(0, 8))
+  utils.seed(null)
+})

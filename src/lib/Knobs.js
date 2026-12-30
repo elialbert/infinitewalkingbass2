@@ -31,14 +31,76 @@ const DRIFT = { step: 0.05, max: 0.25 }
 const dials = { ...KNOB_DEFAULTS }
 const drift = Object.fromEntries(Object.keys(KNOB_DEFAULTS).map(k => [k, { amount: 0, dir: 1 }]))
 
-// what the generator reads: the dials plus the drift
-export const knobs = { ...KNOB_DEFAULTS }
+// Over a longer listen the player changes: each tune leans toward one of
+// four bassists, a gentle set of offsets on top of the style. The five
+// knobs are multiplied (chromatic added to); the rest are read directly:
+//   register     semitones the line sits higher (or lower)
+//   backbeat     extra weight on 2 and 4
+//   layback      ms further behind the beat (negative: on top of it)
+//   syncopation  multiplier on anticipations and ties
+//   triplets     multiplier on triplet fills
+//   dynamics     multiplier on how far loud and soft bars sit apart
+export const PERSONA_NEUTRAL = {
+  fills: 1, pedals: 1, pickups: 1, adventure: 1, chromatic: 0,
+  register: 0, backbeat: 0, layback: 0, syncopation: 1, triplets: 1, dynamics: 1
+}
+export const PERSONAS = {
+  pocket: { ...PERSONA_NEUTRAL, label: 'deep pocket', fills: 0.9, pedals: 1.5, adventure: 0.9, chromatic: -0.1, register: -2, backbeat: 0.03, layback: 2, syncopation: 0.8, triplets: 0.8 },
+  bebop: { ...PERSONA_NEUTRAL, label: 'singing bebop', fills: 1.1, pedals: 0.8, adventure: 1.05, chromatic: 0.15, register: 2, triplets: 1.4 },
+  bouncy: { ...PERSONA_NEUTRAL, label: 'bouncy swing', fills: 1.15, pedals: 0.9, pickups: 1.3, backbeat: 0.01, layback: -2, syncopation: 1.6, triplets: 0.9 },
+  modern: { ...PERSONA_NEUTRAL, label: 'spacious modern', fills: 0.85, pedals: 1.6, adventure: 1.15, chromatic: 0.05, backbeat: -0.01, dynamics: 1.3 }
+}
+// how far the player moves toward the tune's bassist with each chorus
+const PERSONA_STEP = 0.3
+const PERSONA_KEYS = Object.keys(PERSONA_NEUTRAL)
+
+let persona = { ...PERSONA_NEUTRAL }
+
+// what the generator reads: the dials plus the drift, leaning on the persona
+export const knobs = { ...PERSONA_NEUTRAL }
 
 function update() {
   Object.keys(KNOB_DEFAULTS).forEach(k => {
     const d = drift[k].amount
-    knobs[k] = k === 'chromatic' ? dials[k] + d : dials[k] * (1 + d)
+    knobs[k] = k === 'chromatic' ? dials[k] + d + persona[k] : dials[k] * (1 + d) * persona[k]
   })
+  PERSONA_KEYS.filter(k => !(k in KNOB_DEFAULTS)).forEach(k => { knobs[k] = persona[k] })
+}
+
+// a player to start from: no leaning yet, and a bassist to lean toward
+// (pass a random source that is already seeded for a repeatable choice)
+export function newPersona(random = utils.random) {
+  const names = Object.keys(PERSONAS)
+  return { vector: { ...PERSONA_NEUTRAL }, target: names[Math.floor(random() * names.length)] }
+}
+
+// the player one chorus later; with `retarget`, heading for another bassist
+export function stepPersona(state, retarget = false) {
+  let target = state.target
+  if (retarget) {
+    const others = Object.keys(PERSONAS).filter(n => n !== target)
+    target = others[Math.floor(utils.random() * others.length)]
+  }
+  const goal = PERSONAS[target]
+  const vector = Object.fromEntries(PERSONA_KEYS.map(k => [k, state.vector[k] + (goal[k] - state.vector[k]) * PERSONA_STEP]))
+  return { vector, target }
+}
+
+// lean the knobs on a persona's vector (nothing: no leaning)
+export function setPersona(vector) {
+  persona = { ...PERSONA_NEUTRAL, ...(vector || {}) }
+  update()
+}
+
+// e.g. "deep pocket, 51%": the bassist the player is heading for and how
+// far along
+export function personaSummary(state) {
+  if (!state) { return '' }
+  const goal = PERSONAS[state.target]
+  const moved = PERSONA_KEYS.filter(k => goal[k] !== PERSONA_NEUTRAL[k])
+    .map(k => (state.vector[k] - PERSONA_NEUTRAL[k]) / (goal[k] - PERSONA_NEUTRAL[k]))
+  const share = moved.length ? moved.reduce((a, b) => a + b, 0) / moved.length : 0
+  return `${goal.label}, ${Math.round(Math.max(0, Math.min(1, share)) * 100)}%`
 }
 
 // set the knobs from a settings object: its `style`, then any knob values
@@ -78,4 +140,4 @@ export function scaled(percent, knob) {
   return Math.max(0, Math.min(100, percent * knobs[knob]))
 }
 
-export default { knobs, setKnobs, stepDrift, resetDrift, driftSummary, scaled, KNOB_DEFAULTS, STYLES, DEFAULT_STYLE }
+export default { knobs, setKnobs, stepDrift, resetDrift, driftSummary, scaled, newPersona, stepPersona, setPersona, personaSummary, KNOB_DEFAULTS, STYLES, DEFAULT_STYLE, PERSONAS }

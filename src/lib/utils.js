@@ -80,6 +80,8 @@ function chooseWithProbabilityDecreasing(values) {
 const utils = {
   seed: seed,
   setRandom: setRandom,
+  // the random source itself, to put back with setRandom after borrowing it
+  source: () => random,
   random: () => random(),
   chooseWithProbabilities: chooseWithProbabilities,
   chooseWithProbabilityDecreasing: chooseWithProbabilityDecreasing,
