@@ -42,14 +42,23 @@
       name: 'Tone',
       dials: [
         { key: 'octave', label: 'Octave', min: -1, max: 2, step: 1, fmt: v => v > 0 ? `+${v}` : `${v}` },
-        { key: 'brightness', label: 'Brightness', min: 80, max: 1500, step: 10, fmt: v => `${v} Hz` },
-        { key: 'pluck', label: 'Pluck', min: 0, max: 5, step: 0.1, fmt: v => `${Number(v).toFixed(1)} oct`,
-          hint: 'how far the filter snaps open' },
-        { key: 'honk', label: 'Honk', min: 0, max: 8, step: 0.1, fmt: v => `Q ${Number(v).toFixed(1)}`,
-          hint: 'filter resonance; turn up for froggy' },
-        { key: 'ring', label: 'Ring', min: 0.15, max: 3, step: 0.05, fmt: v => `${Number(v).toFixed(2)} s` },
+        { key: 'attack', label: 'Pluck', min: 0, max: 1, step: 0.01, fmt: v => pct(v * 100),
+          hint: 'soft pad of the finger, up to a hard pull: brighter and snappier' },
+        { key: 'position', label: 'Pluck place', min: 0.06, max: 0.4, step: 0.01, fmt: v => pct(v * 100),
+          hint: 'how far from the bridge the string is pulled: near is nasal, far is round' },
+        { key: 'sustain', label: 'Ring', min: 0.3, max: 6, step: 0.1, fmt: v => `${Number(v).toFixed(1)} s`,
+          hint: 'how long a held note takes to die away' },
+        { key: 'highRing', label: 'Overtone ring', min: 0.05, max: 1.5, step: 0.05, fmt: v => `${Number(v).toFixed(2)} s`,
+          hint: 'how long the brightness of a note lasts: short is old strings, long is new' },
         { key: 'bite', label: 'String bite', min: 0, max: 60, step: 1, fmt: v => `${v} ¢` },
-        { key: 'fingerNoise', label: 'Finger noise', min: 0, max: 1, step: 0.01, fmt: v => pct(v * 100) }
+        { key: 'fingerNoise', label: 'Finger noise', min: 0, max: 1, step: 0.01, fmt: v => pct(v * 100),
+          hint: 'the thump and hiss of each pluck' },
+        { key: 'body', label: 'Body', min: 0, max: 1.5, step: 0.05, fmt: v => pct(v * 100),
+          hint: 'how much wooden box over the bare string' },
+        { key: 'sympathetic', label: 'Open strings', min: 0, max: 1, step: 0.05, fmt: v => pct(v * 100),
+          hint: 'the other strings humming along' },
+        { key: 'intonation', label: 'Intonation', min: 0, max: 15, step: 1, fmt: v => `±${v} ¢`,
+          hint: 'how far off a stopped note may be: there are no frets' }
       ]
     },
     {
@@ -68,8 +77,8 @@
 
   const presets = [
     { value: 'upright', label: 'Upright' },
-    { value: 'round', label: 'Round' },
-    { value: 'classic', label: 'Classic synth' }
+    { value: 'gut', label: 'Gut strings' },
+    { value: 'pickup', label: 'Pickup only' }
   ]
 
   function reset(keys) {

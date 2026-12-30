@@ -1,6 +1,42 @@
-*Looking for a shareable component template? Go here --> [sveltejs/component-template](https://github.com/sveltejs/component-template)*
+# Infinite Walking Bass
+
+Walking bass, playing in the background forever.
+
+- `src/lib/` writes the line (chords, notes, fills, articulation).
+- `src/components/Player.svelte` keeps time with Tone.js and hands each note
+  to the sound engine.
+- `dsp/` is the sound engine: a modelled upright bass in Rust (plucked
+  strings as waveguides, a resonant body, tone controls, compressor, room).
+  It is compiled to `public/bass.wasm` and runs in an AudioWorklet
+  (`public/bass-worklet.js`); `src/audio/BassRig.js` is the page's side.
+
+```sh
+npm install
+npm run dev          # the page, on localhost:5000 (add ?dials=1 for the dials)
+npm test             # the line generator and the note conversion
+npm run analyze      # how the lines measure up against the corpus
+```
+
+## The sound engine
+
+`public/bass.wasm` is committed, so `npm run build` (and the Vercel deploy)
+needs no Rust. After changing anything under `dsp/`, rebuild it and commit
+the new file:
+
+```sh
+npm run build:wasm   # needs Rust with the wasm32-unknown-unknown target
+npm run test:dsp     # tuning, limits and silence, natively
+npm run render       # two choruses through the engine into render.wav
+npm run render -- --preset gut --set sustain=2,attack=0.7 --out gut.wav
+npm run build && npm run check:page   # the page in headless Chrome, muted
+```
+
+The dials in `src/audio/settings.js` reach the engine by name: a dial the
+engine should hear is added there and to `PARAMS` in `dsp/src/engine.rs`.
 
 ---
+
+*What follows is the Svelte template's own README.*
 
 # svelte app
 

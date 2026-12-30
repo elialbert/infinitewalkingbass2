@@ -4,6 +4,7 @@
   import { articulate } from './../lib/Articulation.js'
   import { setKnobs, stepDrift, driftSummary, DEFAULT_STYLE } from './../lib/Knobs.js'
   import { BassRig, DEFAULT_SETTINGS as SOUND_DEFAULTS } from './../audio/BassRig.js'
+  import { PRESETS } from './../audio/settings.js'
   import Score from './Score.svelte'
   import Dials from './Dials.svelte'
   window.Tone = Tone
@@ -48,7 +49,10 @@
     // dials that have since been retired (the old line dials) are dropped
     const known = Object.entries(loadSaved())
       .filter(([k]) => k in DEFAULT_SETTINGS && (showDials || PUBLIC_KEYS.includes(k)))
-    return { ...DEFAULT_SETTINGS, ...Object.fromEntries(known) }
+    const loaded = { ...DEFAULT_SETTINGS, ...Object.fromEntries(known) }
+    // a voice saved before the modelled bass replaced the synth
+    if (!PRESETS[loaded.preset]) { loaded.preset = DEFAULT_SETTINGS.preset }
+    return loaded
   }
   function saveSettings(s) {
     const changed = Object.fromEntries(Object.entries(s).filter(([k, v]) => v !== DEFAULT_SETTINGS[k]))
@@ -96,6 +100,8 @@
 
   let playing = false
   let started = false
+  // why there is no sound, if the engine could not be started
+  let loadError = ''
 
   // the chorus on screen, and the score beat sounding now
   let sw = writeChorus(null)
@@ -189,16 +195,47 @@
       playing = false
       transport.pause()
       rig.stop()
+      tellPhone()
       return
     }
+    // before anything is awaited: a phone lets sound start only from a touch
+    rig.wake()
     await Tone.start()
+    try {
+      await rig.load()
+    } catch (e) {
+      loadError = e.message || String(e)
+      return
+    }
+    loadError = ''
     if (!started) {
       started = true
       scheduleChorus(sw, 0)
     }
     playing = true
     transport.start()
+    tellPhone()
   }
+
+  // The lock screen's player: what is playing, and its play and pause keys.
+  function tellPhone() {
+    if (!('mediaSession' in navigator) || !window.MediaMetadata) { return }
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: 'Infinite Walking Bass', artist: 'walking, forever' })
+      navigator.mediaSession.playbackState = playing ? 'playing' : 'paused'
+      navigator.mediaSession.setActionHandler('play', () => { if (!playing) { togglePlay() } })
+      navigator.mediaSession.setActionHandler('pause', () => { if (playing) { togglePlay() } })
+    } catch (e) {}
+  }
+
+  // A phone may suspend the sound while the page is hidden and not give it
+  // back by itself: ask again when the page is looked at.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && playing) {
+      rig.wake()
+      Tone.start()
+    }
+  })
 </script>
 
 <div class="controls">
@@ -221,6 +258,9 @@
     </button>
   {/if}
 </div>
+{#if loadError}
+  <p class="load-error" role="alert">The bass could not start: {loadError}</p>
+{/if}
 {#if showDials && dialsOpen}
   <Dials bind:settings {rig} {drift} defaults={DEFAULT_SETTINGS}></Dials>
 {/if}
@@ -252,6 +292,10 @@
   }
   .play-btn:active {
     background: rgba(0, 0, 0, 0.1);
+  }
+  .load-error {
+    color: #a33;
+    font-size: 0.9em;
   }
   .speaker-type {
     border: 1px solid #555;

@@ -8,7 +8,11 @@
     "start": "sirv public",
     "test": "jest",
     "validate": "svelte-check",
-    "analyze": "node scripts/analyze.js"
+    "analyze": "node scripts/analyze.js",
+    "build:wasm": "sh scripts/build-wasm.sh",
+    "test:dsp": "cd dsp && cargo test --release",
+    "render": "node scripts/render.js",
+    "check:page": "node scripts/check-page.mjs"
   },
   "devDependencies": {
     "@babel/core": "^7.29.7",
